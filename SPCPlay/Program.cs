@@ -12,6 +12,13 @@ namespace SPCPlay
         public delegate void CallbackPortWriteP(int address, int data);
 
         [StructLayout(LayoutKind.Sequential)]
+        public struct TRANSMITSPCEXLPT
+        {
+            public uint cbSize;
+            public uint transmitType;
+            public uint bScript700;
+            public uint dataPort;
+        }
         public struct TRANSMITSPCEXCALLBACK
         {
             public uint cbSize;
@@ -25,6 +32,7 @@ namespace SPCPlay
         public static extern void LoadSPCFile(byte[] pFile);
 
         [DllImport("snesapu.dll")]
+        //public static extern uint TransmitSPCEx(ref TRANSMITSPCEXLPT table);
         public static extern uint TransmitSPCEx(ref TRANSMITSPCEXCALLBACK table);
 
         private static SerialPort serialPort;
@@ -39,6 +47,8 @@ namespace SPCPlay
             while (Program.serialPort.BytesToRead < 4) ;
 
             string readLine = Program.serialPort.ReadLine();
+
+            //Console.Write("readLine : {0}", readLine);
 
             result = Convert.ToInt32(readLine.Substring(1, 2), 16);
 
@@ -80,8 +90,14 @@ namespace SPCPlay
             Program.serialPort.Write("I\n");
             Thread.Sleep(50);
 
-            var table = new TRANSMITSPCEXCALLBACK();
+            //var table = new TRANSMITSPCEXLPT();
+            //table.cbSize = (uint)Marshal.SizeOf(table);
+            //table.transmitType = 0x01; // TRANSMIT_TYPE_LPT
+            //table.bScript700 = 0;
+            //table.dataPort = 0;
 
+
+            var table = new TRANSMITSPCEXCALLBACK();
             table.cbSize = (uint)Marshal.SizeOf(table);
             table.transmitType = 0x03; // TRANSMIT_TYPE_CALLBACK
             table.bScript700 = 0;
@@ -90,7 +106,10 @@ namespace SPCPlay
 
             // Send data to SHVC-SOUND
             Program.LoadSPCFile(spcData);
-            Program.TransmitSPCEx(ref table);
+            //Program.TransmitSPCEx(ref table);
+            uint result = Program.TransmitSPCEx(ref table);
+
+            Console.WriteLine("result : " + result);
 
             Console.WriteLine("Enjoy!");
         }

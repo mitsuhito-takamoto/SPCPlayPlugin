@@ -1,3 +1,5 @@
+#include <DebugLog.h>
+
 // Pin config
 #define D0 (2)
 #define D7 (9)
@@ -45,6 +47,8 @@ void initAPU(void)
 
 void setup(void)
 {
+  // Serial.println("setup start");
+
   Serial.begin(115200);
 
   initAPU();
@@ -144,6 +148,10 @@ void loop(void)
 // Serial I/O processing
 void serialEvent(void)
 {
+  // Serial.println("serialEvent start");
+  // sprintf("serialEvent start");
+  // LOG_DEBUG("serialEvent start");
+
   while (Serial.available()) {
     char c = (char)Serial.read();
 
@@ -153,5 +161,8 @@ void serialEvent(void)
       command += c;
     }
   }
+
+  // Serial.print("serialEvent commandAvailable : ");
+  // Serial.println(commandAvailable);
 }
 
