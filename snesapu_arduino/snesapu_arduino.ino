@@ -1,3 +1,8 @@
+#include <SoftwareSerial.h>
+
+// 代替シリアル通信用のピンを定義 (例: D2, D3)
+SoftwareSerial mySerial(2, 3); // RX, TX
+
 // Pin config
 #define D0 (2)
 #define D7 (9)
@@ -24,6 +29,8 @@ void dataBusMode(uint8_t mode)
 // Init SHVC-SOUND
 void initAPU(void)
 {
+  // Serial.println("initAPU start");
+
   pinMode(RESET, OUTPUT);
   digitalWrite(RESET, LOW);
 
@@ -47,6 +54,9 @@ void setup(void)
 {
   Serial.begin(115200);
 
+  // ソフトウェアシリアルも開始
+  // mySerial.begin(9600); // ソフトウェアシリアルは速度が違ってもOK
+
   initAPU();
 }
 
@@ -55,6 +65,9 @@ void loop(void)
   if (!commandAvailable) {
     return;
   }
+
+  // ソフトウェアシリアルでのデバッグ
+  // mySerial.println("Processing command...");
 
   switch (command[0]) {
     case 'I': // Init SHVC-SOUND
