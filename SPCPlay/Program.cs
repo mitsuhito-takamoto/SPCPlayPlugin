@@ -290,9 +290,17 @@ namespace SPCPlay
 
         static void Main(string[] args)
         {
+            // SPC 解析モード: 引数が "--analyze <spcファイル>" の場合
+            if (args.Length == 2 && args[0] == "--analyze")
+            {
+                SpcFileParser.PrintReport(args[1]);
+                return;
+            }
+
             if (args.Length != 2)
             {
                 Console.WriteLine("Usage: {0} <serial port> <path to .spc file>", Environment.GetCommandLineArgs()[0]);
+                Console.WriteLine("       {0} --analyze <path to .spc file>", Environment.GetCommandLineArgs()[0]);
                 return;
             }
 
