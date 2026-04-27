@@ -210,3 +210,14 @@ FakesAssemblies/
 GeneratedArtifacts/
 _Pvt_Extensions/
 ModelManifest.xml
+
+# SPC700 ビルド生成物 (wla-spc700 の中間・出力ファイル)
+spc700/*.o
+spc700/*.bin
+
+# ダウンロードしたツール (wla-dx など)
+tools/
+
+# IDE ローカル設定
+.claude/
+snesapu_arduino/.theia/
