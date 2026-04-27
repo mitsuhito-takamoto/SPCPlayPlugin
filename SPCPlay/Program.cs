@@ -297,10 +297,18 @@ namespace SPCPlay
                 return;
             }
 
+            // ドライバービルドモード: "--build-driver <driver.bin> <source.spc> <output.spc>"
+            if (args.Length >= 1 && args[0] == "--build-driver")
+            {
+                SpcBinaryBuilder.RunFromArgs(args);
+                return;
+            }
+
             if (args.Length != 2)
             {
                 Console.WriteLine("Usage: {0} <serial port> <path to .spc file>", Environment.GetCommandLineArgs()[0]);
                 Console.WriteLine("       {0} --analyze <path to .spc file>", Environment.GetCommandLineArgs()[0]);
+                Console.WriteLine("       {0} --build-driver <driver.bin> <source.spc> <output.spc>", Environment.GetCommandLineArgs()[0]);
                 return;
             }
 
