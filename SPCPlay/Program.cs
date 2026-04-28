@@ -304,11 +304,27 @@ namespace SPCPlay
                 return;
             }
 
+            // MIDI デバイス一覧表示: "--list-midi"
+            if (args.Length == 1 && args[0] == "--list-midi")
+            {
+                MidiPlayer.ListDevices();
+                return;
+            }
+
+            // MIDI 演奏モード: "--play-midi <COM port> <spc file> [MIDI device index]"
+            if (args.Length >= 1 && args[0] == "--play-midi")
+            {
+                RunMidiMode(args);
+                return;
+            }
+
             if (args.Length != 2)
             {
                 Console.WriteLine("Usage: {0} <serial port> <path to .spc file>", Environment.GetCommandLineArgs()[0]);
                 Console.WriteLine("       {0} --analyze <path to .spc file>", Environment.GetCommandLineArgs()[0]);
                 Console.WriteLine("       {0} --build-driver <driver.bin> <source.spc> <output.spc>", Environment.GetCommandLineArgs()[0]);
+                Console.WriteLine("       {0} --list-midi", Environment.GetCommandLineArgs()[0]);
+                Console.WriteLine("       {0} --play-midi <serial port> <spc file> [MIDI device index]", Environment.GetCommandLineArgs()[0]);
                 return;
             }
 
@@ -459,6 +475,76 @@ namespace SPCPlay
             Console.WriteLine("Data transmission completed. result is " + result + " " + DateTime.Now);
 
             Console.WriteLine("Enjoy!");
+        }
+
+        // --play-midi <COM port> <spc file> [MIDI device index]
+        static void RunMidiMode(string[] args)
+        {
+            if (args.Length < 3)
+            {
+                Console.WriteLine("Usage: SPCPlay.exe --play-midi <serial port> <spc file> [MIDI device index]");
+                Console.WriteLine("Example: SPCPlay.exe --play-midi COM3 spc700\\custom_driver.spc 0");
+                MidiPlayer.ListDevices();
+                return;
+            }
+
+            string comPort   = args[1];
+            string spcFile   = args[2];
+            int midiDevice   = args.Length >= 4 ? int.Parse(args[3]) : 0;
+
+            // SPC ファイルを読み込む
+            byte[] spcData = File.ReadAllBytes(spcFile);
+            if (spcData.Length < 66048) Array.Resize(ref spcData, 66048);
+
+            // シリアルポートを開く
+            Program.serialPort = new SerialPort(comPort, 115200, Parity.None, 8, StopBits.One);
+            Program.serialPort.Open();
+            Console.WriteLine("シリアルポートを開きました: " + comPort);
+
+            // Arduino をリセット
+            Program.serialPort.Write("I\n");
+            Thread.Sleep(500);
+
+            // SPC700 起動待ち ($AA/$BB 確認)
+            Console.WriteLine("SPC700 初期化待ち...");
+            bool ready = false;
+            for (int retry = 0; retry < 10; retry++)
+            {
+                if (APURead(0) == 0xAA && APURead(1) == 0xBB) { ready = true; break; }
+                Thread.Sleep(500);
+            }
+            if (!ready) { Console.WriteLine("SPC700 初期化タイムアウト"); return; }
+            Console.WriteLine("SPC700 初期化完了");
+
+            // MIDI ドライバー SPC をハードウェアに転送
+            Console.WriteLine("SPC ドライバーを転送中...");
+            Program.LoadSPCFile(spcData);
+            var table = new TRANSMITSPCEXCALLBACK();
+            table.cbSize       = (uint)Marshal.SizeOf(table);
+            table.transmitType = 0x03;
+            table.bScript700   = 0;
+            table.pCallbackRead  = Program.dRead;
+            table.pCallbackWrite = Program.dWrite;
+            Program.TransmitSPCEx(ref table);
+            Console.WriteLine("転送完了。ドライバー起動待ち...");
+
+            // ドライバーの READY_SIGNAL ($CC) を待つ
+            for (int i = 0; i < 100; i++)
+            {
+                if (APURead(0) == 0xCC) break;
+                Thread.Sleep(10);
+            }
+            Console.WriteLine("ドライバー準備完了 ($CC を確認)");
+
+            // MIDI 演奏開始
+            MidiPlayer.ListDevices();
+            using (var midi = new MidiPlayer(Program.serialPort))
+            {
+                midi.Start(midiDevice);
+                Console.ReadLine();
+            }
+
+            Program.serialPort.Close();
         }
     }
 }

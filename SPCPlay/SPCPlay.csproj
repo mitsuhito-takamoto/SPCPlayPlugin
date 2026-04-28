@@ -45,6 +45,7 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="MidiPlayer.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="SpcBinaryBuilder.cs" />
     <Compile Include="SpcFileParser.cs" />
