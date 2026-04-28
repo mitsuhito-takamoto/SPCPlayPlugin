@@ -214,6 +214,8 @@ ModelManifest.xml
 # SPC700 ビルド生成物 (wla-spc700 の中間・出力ファイル)
 spc700/*.o
 spc700/*.bin
+spc700/*.sym
+spc700/test_label.mlb
 
 # ダウンロードしたツール (wla-dx など)
 tools/

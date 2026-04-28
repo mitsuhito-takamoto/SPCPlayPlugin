@@ -1,0 +1,13 @@
+﻿SpcRam:0200:main:
+SpcRam:020C:main_loop:
+SpcRam:022F:do_note_on:
+SpcRam:0234:do_note_off:
+SpcRam:0239:dsp_init:
+SpcRam:0265:dsp_init_voice_loop:
+SpcRam:027E:note_on:
+SpcRam:02F2:note_off:
+SpcRam:02FD:get_voice_bit:
+SpcRam:0304:get_voice_bit_loop:
+SpcRam:0307:get_voice_bit_done:
+SpcRam:0800:pitch_table_lo:
+SpcRam:0880:pitch_table_hi:
