@@ -198,32 +198,55 @@
 .org $0200
 
 main:
-    ; --- スタックポインター初期化 ---
-    ; 【意図】サブルーチン呼び出し (CALL) の戻りアドレスはスタックに積まれる。
-    ;         スタックは $0100-$01FF の領域で、SP が指す場所から下方向に伸びる。
-    ;         $CF に設定すると $01CF から始まり 0xCF 個 (207個) の使用が可能。
-    ; 【注意】SPC700 は MOV SP, #imm という命令が存在しないため、
-    ;         いったん X に値を入れてから MOV SP, X で設定する。
-    ; [C] SP = 0xCF;
-    MOV X, #$CF           ; X = 0xCF
-    MOV SP, X             ; SP = X
-
-    ; --- IPL ROM 無効化 ---
-    ; 【意図】電源投入直後、$FFC0-$FFFF は IPL ROM (ブートローダー) が
-    ;         マップされている。CTRL に 0 を書くことで通常 RAM に切り替わり、
-    ;         全 64KB を自由に使えるようになる。
-    ; [C] RAM[0xF1] = 0x00;
+    MOV X, #$CF
+    MOV SP, X
     MOV CTRL, #$00
 
-    ; --- DSP 初期化 ---
-    ; 【意図】音を鳴らす前に DSP の音量・エコー・サンプル設定を行う。
-    ; [C] dsp_init();
     CALL !dsp_init
 
-    ; --- 準備完了を PC に通知 ---
-    ; 【意図】PC 側はこの値 ($CC) を見て「SPC700 が起動した」と判断し、
-    ;         MIDI コマンドの送信を開始できる。
-    ; [C] RAM[PORT0] = 0xCC;
+    ; [TEST] 起動直後に Voice 0 で C4 を強制発音
+    MOV DSPADDR, #$04
+    MOV DSPDATA, #$00      ; V0SRCN = sample 0
+    MOV DSPADDR, #$05
+    MOV DSPDATA, #$FF      ; V0ADSR1 = instant attack
+    MOV DSPADDR, #$06
+    MOV DSPDATA, #$E0      ; V0ADSR2 = max sustain
+    MOV DSPADDR, #$00
+    MOV DSPDATA, #$7F      ; V0VVOLL = max
+    MOV DSPADDR, #$01
+    MOV DSPDATA, #$7F      ; V0VVOLR = max
+    MOV DSPADDR, #$02
+    MOV DSPDATA, #$00      ; V0PITCHL ($1000 = C4)
+    MOV DSPADDR, #$03
+    MOV DSPDATA, #$10      ; V0PITCHH
+    MOV DSPADDR, #DSP_KON
+    MOV DSPDATA, #$01      ; KON voice 0
+
+    ; [DIAG] DSP がサンプルを処理するまで約 450ms 待機
+    ; SPC700 @ 1.024MHz: 255*255*~7cycles ≈ 450ms
+    MOV Y, #$FF
+diag_wait_outer:
+    MOV X, #$FF
+diag_wait_inner:
+    NOP
+    DEC X
+    BNE diag_wait_inner
+    DEC Y
+    BNE diag_wait_outer
+
+    ; [DIAG] DSP レジスターを読み返して PORT1-3 で PC に報告
+    MOV DSPADDR, #$7C        ; ENDX: bit N = voice N がサンプル末尾に達した
+    MOV A, DSPDATA
+    MOV PORT1, A             ; PORT1 = ENDX
+
+    MOV DSPADDR, #DSP_MVOLL  ; $0C: マスターボリューム左
+    MOV A, DSPDATA
+    MOV PORT2, A             ; PORT2 = MVOLL
+
+    MOV DSPADDR, #DSP_DIR    ; $5D: サンプルディレクトリ base page
+    MOV A, DSPDATA
+    MOV PORT3, A             ; PORT3 = DIR
+
     MOV PORT0, #READY_SIGNAL
 
 ; ============================================================
@@ -276,12 +299,6 @@ main_loop:
     MOV A, PORT3
     MOV ZP_VOICE, A       ; RAM[$13] = A
 
-    ; --- ACK 送信 ---
-    ; 【意図】PORT0 を $00 に戻すことで PC に「コマンドを受け取った」と通知。
-    ;         PC 側はこれを見て次のコマンドを送れると判断する。
-    ; [C] RAM[PORT0] = 0x00;
-    MOV PORT0, #$00
-
     ; --- コマンド振り分け ---
     ; [C] if (cmd == CMD_NOTE_ON) ...
     MOV A, ZP_CMD
@@ -295,13 +312,27 @@ main_loop:
     BRA main_loop         ; 未知コマンドは無視してループへ
 
 do_note_on:
-    ; [C] note_on(); continue;
     CALL !note_on
-    BRA main_loop
+    BRA cmd_ack
 
 do_note_off:
-    ; [C] note_off(); continue;
     CALL !note_off
+
+cmd_ack:
+    ; コマンド実行完了後、コマンド値を DOUT にエコーして PC に通知。
+    ; PC は WaitAck でこの値を待ち、確認後 DIN0 を $00 にクリアする。
+    ; $00 でなく実際のコマンド値を使う理由:
+    ;   コマンド処理後 DOUT=$00 だと 2 回目以降の WaitAck が即リターンして
+    ;   DIN0 を SPC700 が読む前にクリアしてしまうレースコンディションが起きる。
+    MOV A, ZP_CMD
+    MOV PORT0, A          ; DOUT = コマンド値 (ACK)
+
+cmd_wait_clear:
+    ; PC が DIN0 を $00 にクリアするまで待つ
+    MOV A, PORT0
+    CMP A, #$00
+    BNE cmd_wait_clear
+    MOV PORT0, #$00       ; DOUT = $00 (アイドル状態を明示)
     BRA main_loop
 
 ; ============================================================
@@ -334,13 +365,21 @@ do_note_off:
 ;   }
 ; ============================================================
 dsp_init:
-    ; --- FLG: エコーバッファ書き込み無効 ---
-    ; 【意図】FLG の bit5=1 にするとエコーバッファへの書き込みが止まる。
-    ;         初期化前にエコーが動くとランダムなメモリ内容が音として出てしまうため
-    ;         最初に無効化する。$20 = 00100000b = bit5 のみ 1。
-    ; [C] DSP[0x6C] = 0x20;
-    MOV DSPADDR, #DSP_FLG   ; RAM[$F2] = $6C  → FLG レジスターを選択
-    MOV DSPDATA, #$20        ; RAM[$F3] = $20  → 値を書き込む
+    ; --- FLG: エコー書き込み無効 (RESET なし) ---
+    ; SOFT_RESET (bit7) は実機で初期化を妨げる副作用があるため使わない。
+    ; bit5=$20 のみでエコーバッファ書き込みを無効化する。
+    MOV DSPADDR, #DSP_FLG
+    MOV DSPDATA, #$20
+
+    ; --- KOF: 全ボイスをキーオフ ---
+    ; 起動時に残っているかもしれない発音を停止させる。
+    MOV DSPADDR, #DSP_KOF
+    MOV DSPDATA, #$FF
+
+    ; --- KON: $00 に明示クリア (エッジトリガー用) ---
+    ; KON は 0→1 エッジトリガーのため、初期値を確実に $00 にしておく。
+    MOV DSPADDR, #DSP_KON
+    MOV DSPDATA, #$00
 
     ; --- マスターボリューム: 左右とも最大 ($7F = 127) ---
     ; 【意図】全ボイスの音量は個別設定するが、
@@ -455,16 +494,6 @@ note_on:
     ASL A              ; A = voice * 16
     MOV ZP_VBASE, A    ; RAM[$14] = vbase
 
-    ; --- キーオフ (前の発音を止める) ---
-    ; 【意図】同じボイスで新しい音を出す前に、鳴りかけの音を必ず止める。
-    ;         止めずにキーオンすると DSP の内部エンベロープ状態が引き継がれ、
-    ;         音量が不連続になったり意図しない音が出る。
-    ; [C] DSP[KOF] = 1 << voice;
-    MOV A, ZP_VOICE
-    CALL !get_voice_bit  ; A = 1 << voice (ビットマスク生成)
-    MOV DSPADDR, #DSP_KOF
-    MOV DSPDATA, A
-
     ; --- SRCN: 使用サンプル番号 ---
     ; 【意図】DSP の各ボイスはサンプルディレクトリの何番目の BRR データを
     ;         鳴らすかを SRCN で指定する。今回は常にサンプル #0 (メイン音色) を使う。
@@ -498,13 +527,10 @@ note_on:
     MOV DSPDATA, #ADSR2_VAL
 
     ; --- ボリューム設定 ---
-    ; 【意図】MIDI のベロシティ (鍵盤を叩く強さ, 0-127) を DSP の音量値 (0-63) に変換。
-    ;         DSP のボリュームは符号付き 8bit (-128〜+127) だが正の値のみ使う。
-    ;         右シフト 1 回 (÷2) で 0-63 の範囲に収める。
     ; [C] int vol = vel / 2;
     MOV A, ZP_VEL
     LSR A                ; A = vel >> 1 = vel / 2  (0-63)
-    MOV ZP_TMP, A        ; vol を一時保存
+    MOV ZP_TMP, A
 
     ; [C] DSP[vbase + VVOLL] = vol;
     MOV A, ZP_VBASE
@@ -548,6 +574,9 @@ note_on:
     MOV DSPDATA, ZP_PTCHH
 
     ; --- キーオン (発音開始) ---
+    ; NoteON 時は KOF を使わず直接 KON する。
+    ; KOF → KON は SNES 実機 DSP でリリース状態のボイスに KON が効かない問題がある。
+    ; NoteOFF 時の KOF で解放済みのボイスを再利用するため、KON エッジは保証される。
     ; 【意図】すべてのパラメーターが設定し終わった後に KON を書く。
     ;         KON に書いた瞬間 DSP が BRR データの読み込みを開始して発音する。
     ;         パラメーター設定前に KON すると不正なデータで鳴ってしまうため必ず最後。
@@ -603,16 +632,16 @@ note_off:
 ;   }
 ; ============================================================
 get_voice_bit:
-    ; [C] if (voice == 0) return 1;
-    ; ボイス 0 は A=$01 のまま返せばよいのでスキップ
-    CMP A, #$00
-    BEQ get_voice_bit_done
-
     ; [C] int count = voice;
     ;     uint8_t result = 1;
     ;     while (count-- > 0) result <<= 1;
     MOV Y, A     ; Y = シフト回数 (= voice)
     MOV A, #$01  ; A = 1 (初期値)
+
+    ; [C] if (voice == 0) return 1;
+    ; ボイス 0 はシフト不要なのでそのまま返す
+    CMP Y, #$00
+    BEQ get_voice_bit_done
 
 get_voice_bit_loop:
     ; [C] result <<= 1;

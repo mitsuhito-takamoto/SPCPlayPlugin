@@ -528,19 +528,41 @@ namespace SPCPlay
             Program.TransmitSPCEx(ref table);
             Console.WriteLine("転送完了。ドライバー起動待ち...");
 
-            // ドライバーの READY_SIGNAL ($CC) を待つ
-            for (int i = 0; i < 100; i++)
+            // ドライバーの READY_SIGNAL ($CC) を待つ (診断待機 ~450ms 込みで最大 2 秒)
+            bool driverReady = false;
+            for (int i = 0; i < 200; i++)
             {
-                if (APURead(0) == 0xCC) break;
+                if (APURead(0) == 0xCC) { driverReady = true; break; }
                 Thread.Sleep(10);
             }
+            if (!driverReady) { Console.WriteLine("ドライバー起動タイムアウト"); return; }
             Console.WriteLine("ドライバー準備完了 ($CC を確認)");
+
+            // [DIAG] DSP 診断値を読み取る (PORT1=ENDX, PORT2=MVOLL, PORT3=DIR)
+            int diagEndx  = APURead(1);
+            int diagMvoll = APURead(2);
+            int diagDir   = APURead(3);
+            Console.WriteLine($"[DSP診断] ENDX=0x{diagEndx:X2}  MVOLL=0x{diagMvoll:X2}  DIR=0x{diagDir:X2}");
+            Console.WriteLine($"  ENDX  bit0 (Voice0): {((diagEndx & 1) != 0 ? "★ セット → DSP はサンプルを再生している (音の生成は正常)" : "  未セット → DSP がサンプルを再生していない可能性あり")}");
+            Console.WriteLine($"  MVOLL: {(diagMvoll == 0x7F ? "OK (0x7F)" : $"NG! 期待値=0x7F 実際=0x{diagMvoll:X2}")}");
+            Console.WriteLine($"  DIR  : {(diagDir   == 0x3C ? "OK (0x3C)" : $"NG! 期待値=0x3C 実際=0x{diagDir:X2}")}");
+            Console.WriteLine();
 
             // MIDI 演奏開始
             MidiPlayer.ListDevices();
-            using (var midi = new MidiPlayer(Program.serialPort))
+            try
             {
-                midi.Start(midiDevice);
+                using (var midi = new MidiPlayer(Program.serialPort))
+                {
+                    midi.Start(midiDevice);
+                    Console.WriteLine("MIDI 演奏中... Enter で終了");
+                    Console.ReadLine();
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("MIDI デバイスエラー: " + ex.Message);
+                Console.WriteLine("MIDIキーボードなしで待機中... Enter で終了");
                 Console.ReadLine();
             }
 

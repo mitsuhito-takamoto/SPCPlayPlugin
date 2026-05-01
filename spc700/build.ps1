@@ -15,7 +15,7 @@ $link    = "$toolDir\wlalink.exe"
 $spcExe  = "$root\SPCPlay\bin\x86\Debug\SPCPlay.exe"
 $srcSpc  = "C:\Users\mitsuhito-takamoto\Downloads\Super Mario World 2 - Yoshi's Island (EMU).zophar\107 Flower Garden.spc"
 
-Set-Location $PSScriptRoot
+Push-Location $PSScriptRoot
 
 Write-Host "[1/3] Assembling..."
 & $wla -d -o midi_driver.o midi_driver.asm
@@ -33,3 +33,5 @@ Write-Host ""
 Write-Host "Build complete:"
 Get-ChildItem $PSScriptRoot -Include midi_driver.bin, midi_driver.sym, custom_driver.spc -File |
     Select-Object Name, Length | Format-Table -AutoSize
+
+Pop-Location

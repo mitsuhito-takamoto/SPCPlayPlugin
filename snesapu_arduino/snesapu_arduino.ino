@@ -157,7 +157,7 @@ void loop(void)
 // Serial I/O processing
 void serialEvent(void)
 {
-  while (Serial.available()) {
+  while (Serial.available() && !commandAvailable) {
     char c = (char)Serial.read();
 
     if (c == '\n') {

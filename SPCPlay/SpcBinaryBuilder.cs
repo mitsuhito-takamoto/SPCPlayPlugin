@@ -151,7 +151,8 @@ namespace SPCPlay
         }
 
         // SPC ファイルに書き込む DSP レジスターの初期値を作成する
-        // ドライバーの dsp_init() が上書きするが、正しい初期値を入れておく
+        // ドライバーの dsp_init() より先に Mesen がこの状態でロードするため、
+        // voice 0 を初期状態から鳴らせる設定を入れておく
         private static byte[] BuildDspRegs(SpcFileParser.SpcFile sourceSpc)
         {
             byte[] dsp = new byte[128];
@@ -170,6 +171,18 @@ namespace SPCPlay
 
             // FLG: エコーバッファ書き込み無効 ($20)
             dsp[DspRegFlg] = 0x20;
+
+            // Voice 0 パラメーターをファイル状態に設定しておく。
+            // KON=$00 のまま: ドライバーコードが KON=$01 を書いた時に
+            // $00→$01 のエッジが発生してキーオンされる。
+            dsp[0x00] = 0x7F; // V0VVOLL
+            dsp[0x01] = 0x7F; // V0VVOLR
+            dsp[0x02] = 0x00; // V0PITCHL (pitch $1000 = C4)
+            dsp[0x03] = 0x10; // V0PITCHH
+            dsp[0x04] = 0x00; // V0SRCN = sample 0
+            dsp[0x05] = 0xFF; // V0ADSR1 = instant attack
+            dsp[0x06] = 0xE0; // V0ADSR2 = max sustain
+            dsp[0x4C] = 0x00; // KON=$00 (ドライバーが $01 を書くことでエッジ発生)
 
             return dsp;
         }
@@ -203,10 +216,20 @@ namespace SPCPlay
                 w.Write((ushort)0x0000);     // 予約
 
                 // ID666 タグ (210 バイト, offset 0x2E-0xFF)
-                // 曲名・ゲーム名などのメタデータ。空白で埋めてもよいが簡単な情報を入れる。
+                // テキスト形式の ID666 タグ。
+                // バイナリ形式との判定は「日付フィールド (offset 0x70) に '/' があるか」で行う
+                // プレイヤーが多いため、有効な MM/DD/YYYY 形式の日付を必ず入れる。
                 byte[] id666 = new byte[210];
                 WriteNullTermString(id666,  0, "MIDI Driver",    32); // 曲名
                 WriteNullTermString(id666, 32, "Yoshi's Island", 32); // ゲーム名
+                // 日付フィールド (offset 0x70, 11 bytes): テキスト形式と認識させるための日付
+                WriteNullTermString(id666, 0x70, "01/01/2024", 11);
+                // 再生時間 (offset 0x7B, 3 bytes ASCII): 600 秒 = 10 分
+                id666[0x7B] = (byte)'6';
+                id666[0x7C] = (byte)'0';
+                id666[0x7D] = (byte)'0';
+                // フェード時間 (offset 0x7E, 5 bytes ASCII): 5000 ms
+                WriteNullTermString(id666, 0x7E, "05000", 6);
                 w.Write(id666);
 
                 // 合計 256 バイト = 0x100 ✓

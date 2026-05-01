@@ -121,7 +121,7 @@ namespace SPCPlay
             AputWrite(2, velocity);
             AputWrite(1, note);
             AputWrite(0, CMD_NOTE_ON);
-            WaitAck();
+            WaitAck(CMD_NOTE_ON);
         }
 
         private void SendNoteOff(int note)
@@ -133,19 +133,30 @@ namespace SPCPlay
             AputWrite(3, voice);
             AputWrite(1, note);
             AputWrite(0, CMD_NOTE_OFF);
-            WaitAck();
+            WaitAck(CMD_NOTE_OFF);
             ReleaseVoice(voice);
         }
 
-        // SPC700 が PORT0 を $00 に戻すまで待つ (コマンド受付完了の合図)
-        private void WaitAck()
+        // SPC700 がコマンド実行後にエコーする cmd 値を待つ。
+        // $00 でなく cmd 値を待つ理由: DOUT=$00 を待つと 2 回目以降に即リターンして
+        // DIN0 を SPC700 が読む前にクリアするレースコンディションが起きる。
+        private void WaitAck(int cmd)
         {
+            int firstDout = -1;
             for (int i = 0; i < 200; i++)
             {
-                if (AputRead(0) == 0x00) return;
+                int dout = AputRead(0);
+                if (i == 0) firstDout = dout;
+                if (dout == cmd)
+                {
+                    AputWrite(0, 0x00);
+                    Console.WriteLine(string.Format("  [ACK] OK iter={0} first=0x{1:X2}", i, firstDout));
+                    return;
+                }
                 Thread.Sleep(1);
             }
-            Console.WriteLine("[警告] ACK タイムアウト");
+            Console.WriteLine(string.Format("[警告] ACK タイムアウト cmd=0x{0:X2} first=0x{1:X2}", cmd, firstDout));
+            AputWrite(0, 0x00);
         }
 
         // ---- ボイス割り当て ----
