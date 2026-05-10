@@ -7,45 +7,28 @@ SPCPlayProcessor::SPCPlayProcessor()
     addParameter(paramSrcn  = new juce::AudioParameterInt("srcn",  "Sample #",   0, 31,  4));
     addParameter(paramAdsr1 = new juce::AudioParameterInt("adsr1", "ADSR1", 0, 255, 0xFF));
     addParameter(paramAdsr2 = new juce::AudioParameterInt("adsr2", "ADSR2", 0, 255, 0xEC));
+
+    voices = std::make_unique<VoiceManager>(serial);
+    midiWorker.start(voices.get());
 }
 
 SPCPlayProcessor::~SPCPlayProcessor()
 {
-    if (voices)
-        voices->allNotesOff();
+    closeMidiDevice();
+    midiWorker.stop();
+    voices->allNotesOff();
     serial.close();
 }
 
-void SPCPlayProcessor::prepareToPlay(double, int)
-{
-    voices = std::make_unique<VoiceManager>(serial);
-}
-
-void SPCPlayProcessor::releaseResources()
-{
-    if (voices)
-        voices->allNotesOff();
-}
-
+// VST3 ホスト経由の MIDI (processBlock) もワーカーにキュー
 void SPCPlayProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                                     juce::MidiBuffer& midiMessages)
 {
     buffer.clear();
-
-    if (!serial.isOpen())
-        return;
+    if (!serial.isOpen()) return;
 
     for (const auto meta : midiMessages)
-    {
-        const auto msg = meta.getMessage();
-
-        if (msg.isNoteOn())
-            voices->sendNoteOn(msg.getNoteNumber(), msg.getVelocity());
-        else if (msg.isNoteOff())
-            voices->sendNoteOff(msg.getNoteNumber());
-        else if (msg.isAllNotesOff() || msg.isAllSoundOff())
-            voices->allNotesOff();
-    }
+        midiWorker.post(meta.getMessage());
 
     midiMessages.clear();
 }
@@ -82,9 +65,29 @@ bool SPCPlayProcessor::connectSerial(const juce::String& portName)
 
 void SPCPlayProcessor::disconnectSerial()
 {
-    if (voices)
-        voices->allNotesOff();
+    voices->allNotesOff();
     serial.close();
+}
+
+bool SPCPlayProcessor::openMidiDevice(const juce::String& deviceIdentifier)
+{
+    closeMidiDevice();
+    midiInput = juce::MidiInput::openDevice(deviceIdentifier, this);
+    if (midiInput)
+    {
+        midiInput->start();
+        return true;
+    }
+    return false;
+}
+
+void SPCPlayProcessor::closeMidiDevice()
+{
+    if (midiInput)
+    {
+        midiInput->stop();
+        midiInput.reset();
+    }
 }
 
 juce::StringArray SPCPlayProcessor::getAvailablePorts()

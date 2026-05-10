@@ -3,38 +3,59 @@
 SPCPlayEditor::SPCPlayEditor(SPCPlayProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
 {
-    setSize(400, 300);
+    setSize(420, 360);
 
     // COM ポートリスト
     addAndMakeVisible(labelPort);
     addAndMakeVisible(comboPort);
     refreshPortList();
 
-    // Refresh ボタン
     addAndMakeVisible(btnRefresh);
     btnRefresh.onClick = [this] { refreshPortList(); };
 
-    // 接続ボタン
     addAndMakeVisible(btnConnect);
     btnConnect.onClick = [this]
     {
         if (processor.isSerialConnected())
         {
             processor.disconnectSerial();
-            btnConnect.setButtonText("Connect");
         }
         else
         {
             auto port = comboPort.getText();
             if (port.isEmpty()) return;
-            bool ok = processor.connectSerial(port);
-            btnConnect.setButtonText(ok ? "Disconnect" : "Connect");
+            processor.connectSerial(port);
         }
     };
 
-    // ステータスラベル
     addAndMakeVisible(labelStatus);
     labelStatus.setJustificationType(juce::Justification::centred);
+
+    // MIDI デバイスリスト
+    addAndMakeVisible(labelMidi);
+    addAndMakeVisible(comboMidi);
+    refreshMidiList();
+
+    addAndMakeVisible(btnMidiRefresh);
+    btnMidiRefresh.onClick = [this] { refreshMidiList(); };
+
+    addAndMakeVisible(btnMidiOpen);
+    btnMidiOpen.onClick = [this]
+    {
+        if (processor.isMidiDeviceOpen())
+        {
+            processor.closeMidiDevice();
+        }
+        else
+        {
+            int idx = comboMidi.getSelectedItemIndex();
+            if (idx < 0 || idx >= midiDevices.size()) return;
+            processor.openMidiDevice(midiDevices[idx].identifier);
+        }
+    };
+
+    addAndMakeVisible(labelMidiStatus);
+    labelMidiStatus.setJustificationType(juce::Justification::centred);
 
     // Sample # スライダー
     addAndMakeVisible(labelSrcn);
@@ -69,7 +90,6 @@ SPCPlayEditor::SPCPlayEditor(SPCPlayProcessor& p)
         *processor.paramAdsr2 = static_cast<int>(sliderAdsr2.getValue());
     };
 
-    // 接続状態を 1 秒ごとに更新
     startTimer(1000);
 }
 
@@ -91,22 +111,29 @@ void SPCPlayEditor::paint(juce::Graphics& g)
 void SPCPlayEditor::resized()
 {
     auto area = getLocalBounds().reduced(10);
-    area.removeFromTop(30); // タイトル分
+    area.removeFromTop(30);
 
-    // 接続行
-    auto row = area.removeFromTop(28);
-    labelPort.setBounds(row.removeFromLeft(80));
-    comboPort.setBounds(row.removeFromLeft(100));
-    row.removeFromLeft(4);
-    btnRefresh.setBounds(row.removeFromLeft(60));
-    row.removeFromLeft(4);
-    btnConnect.setBounds(row.removeFromLeft(80));
-    row.removeFromLeft(4);
-    labelStatus.setBounds(row);
+    auto makeRow = [&](juce::Label& lbl, juce::ComboBox& cb,
+                       juce::TextButton& btnR, juce::TextButton& btnA,
+                       juce::Label& status)
+    {
+        auto row = area.removeFromTop(28);
+        lbl.setBounds(row.removeFromLeft(70));
+        cb.setBounds(row.removeFromLeft(100));
+        row.removeFromLeft(4);
+        btnR.setBounds(row.removeFromLeft(55));
+        row.removeFromLeft(4);
+        btnA.setBounds(row.removeFromLeft(70));
+        row.removeFromLeft(4);
+        status.setBounds(row);
+        area.removeFromTop(6);
+    };
 
-    area.removeFromTop(8);
+    makeRow(labelPort, comboPort, btnRefresh,     btnConnect,  labelStatus);
+    makeRow(labelMidi, comboMidi, btnMidiRefresh, btnMidiOpen, labelMidiStatus);
 
-    // パラメータ行
+    area.removeFromTop(4);
+
     auto makeParamRow = [&](juce::Label& lbl, juce::Slider& sl) {
         auto r = area.removeFromTop(28);
         lbl.setBounds(r.removeFromLeft(90));
@@ -121,12 +148,21 @@ void SPCPlayEditor::resized()
 
 void SPCPlayEditor::timerCallback()
 {
-    bool connected = processor.isSerialConnected();
-    labelStatus.setText(connected ? "Connected" : "Disconnected",
+    // シリアル接続状態
+    bool serialOk = processor.isSerialConnected();
+    labelStatus.setText(serialOk ? "Connected" : "Disconnected",
                         juce::dontSendNotification);
     labelStatus.setColour(juce::Label::textColourId,
-                          connected ? juce::Colours::limegreen : juce::Colours::orangered);
-    btnConnect.setButtonText(connected ? "Disconnect" : "Connect");
+                          serialOk ? juce::Colours::limegreen : juce::Colours::orangered);
+    btnConnect.setButtonText(serialOk ? "Disconnect" : "Connect");
+
+    // MIDI 接続状態
+    bool midiOk = processor.isMidiDeviceOpen();
+    labelMidiStatus.setText(midiOk ? "Open" : "Closed",
+                            juce::dontSendNotification);
+    labelMidiStatus.setColour(juce::Label::textColourId,
+                              midiOk ? juce::Colours::limegreen : juce::Colours::orangered);
+    btnMidiOpen.setButtonText(midiOk ? "Close" : "Open");
 }
 
 void SPCPlayEditor::refreshPortList()
@@ -137,4 +173,14 @@ void SPCPlayEditor::refreshPortList()
         comboPort.addItem(ports[i], i + 1);
     if (ports.size() > 0)
         comboPort.setSelectedItemIndex(0);
+}
+
+void SPCPlayEditor::refreshMidiList()
+{
+    comboMidi.clear();
+    midiDevices = juce::MidiInput::getAvailableDevices();
+    for (int i = 0; i < midiDevices.size(); i++)
+        comboMidi.addItem(midiDevices[i].name, i + 1);
+    if (midiDevices.size() > 0)
+        comboMidi.setSelectedItemIndex(0);
 }

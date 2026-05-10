@@ -3,14 +3,73 @@
 #include "SerialPort.h"
 #include "VoiceManager.h"
 
-class SPCPlayProcessor : public juce::AudioProcessor
+// MIDI メッセージを専用スレッドで処理するキュー
+class MidiWorker : private juce::Thread
+{
+public:
+    MidiWorker() : Thread("MidiWorker") {}
+
+    void start(VoiceManager* vm)
+    {
+        voices = vm;
+        startThread();
+    }
+
+    void stop()
+    {
+        signalThreadShouldExit();
+        queue.signal();
+        stopThread(2000);
+    }
+
+    void post(const juce::MidiMessage& msg)
+    {
+        {
+            juce::ScopedLock sl(lock);
+            pending.add(msg);
+        }
+        queue.signal();
+    }
+
+private:
+    void run() override
+    {
+        while (!threadShouldExit())
+        {
+            queue.wait(-1);
+            juce::Array<juce::MidiMessage> msgs;
+            {
+                juce::ScopedLock sl(lock);
+                msgs.swapWith(pending);
+            }
+            for (auto& m : msgs)
+            {
+                if (!voices) continue;
+                if (m.isNoteOn())
+                    voices->sendNoteOn(m.getNoteNumber(), m.getVelocity());
+                else if (m.isNoteOff())
+                    voices->sendNoteOff(m.getNoteNumber());
+                else if (m.isAllNotesOff() || m.isAllSoundOff())
+                    voices->allNotesOff();
+            }
+        }
+    }
+
+    VoiceManager*                  voices = nullptr;
+    juce::WaitableEvent            queue;
+    juce::CriticalSection          lock;
+    juce::Array<juce::MidiMessage> pending;
+};
+
+class SPCPlayProcessor : public juce::AudioProcessor,
+                         public juce::MidiInputCallback
 {
 public:
     SPCPlayProcessor();
     ~SPCPlayProcessor() override;
 
-    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override;
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override { voices->allNotesOff(); }
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -31,22 +90,33 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    // シリアルポート操作 (Editor から呼ぶ)
+    // シリアルポート操作
     bool connectSerial(const juce::String& portName);
     void disconnectSerial();
     bool isSerialConnected() const { return serial.isOpen(); }
 
-    // 利用可能な COM ポート一覧
+    // MIDI デバイスを直接開く (Standalone 用)
+    bool openMidiDevice(const juce::String& deviceIdentifier);
+    void closeMidiDevice();
+    bool isMidiDeviceOpen() const { return midiInput != nullptr; }
+
     static juce::StringArray getAvailablePorts();
 
-    // プラグインパラメータ
-    juce::AudioParameterInt* paramSrcn   = nullptr; // サンプル番号 0-31
-    juce::AudioParameterInt* paramAdsr1  = nullptr; // ADSR1 0x00-0xFF
-    juce::AudioParameterInt* paramAdsr2  = nullptr; // ADSR2 0x00-0xFF
+    juce::AudioParameterInt* paramSrcn   = nullptr;
+    juce::AudioParameterInt* paramAdsr1  = nullptr;
+    juce::AudioParameterInt* paramAdsr2  = nullptr;
 
 private:
-    SerialPort   serial;
-    std::unique_ptr<VoiceManager> voices;
+    // MidiInputCallback: MIDI デバイスから直接呼ばれる
+    void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& msg) override
+    {
+        midiWorker.post(msg);
+    }
+
+    SerialPort                        serial;
+    std::unique_ptr<VoiceManager>     voices;
+    MidiWorker                        midiWorker;
+    std::unique_ptr<juce::MidiInput>  midiInput;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SPCPlayProcessor)
 };
