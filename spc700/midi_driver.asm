@@ -172,9 +172,9 @@
 .define CMD_NOTE_OFF $02
 .define READY_SIGNAL $CC
 .define DIR_PAGE     $3C
-.define ADSR1_VAL    $FF
-.define ADSR2_VAL    $E0
-.define DEFAULT_SRCN $00
+.define ADSR1_VAL    $FF   ; AR=15(瞬時アタック), DR=7(最速ディケイ)
+.define ADSR2_VAL    $EC   ; SL=7(最高サステイン), SR=12(適度な減衰)
+.define DEFAULT_SRCN $04   ; サンプル #4 (Voice2 で使用されていた音色)
 
 ; ============================================================
 ; エントリポイント ($0200)
