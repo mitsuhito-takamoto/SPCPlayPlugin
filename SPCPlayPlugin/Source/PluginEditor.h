@@ -50,6 +50,9 @@ private:
     juce::Label  labelAdsr2 { {}, "ADSR2 (hex)" };
     juce::Slider sliderAdsr2;
 
+    // --- ログ ---
+    juce::TextEditor logArea;
+
     juce::Array<juce::MidiDeviceInfo>  midiDevices;
     std::unique_ptr<juce::FileChooser> fileChooser;
 

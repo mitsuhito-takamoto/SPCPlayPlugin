@@ -3,7 +3,7 @@
 SPCPlayEditor::SPCPlayEditor(SPCPlayProcessor& p)
     : AudioProcessorEditor(&p), processor(p), progressBar(progressVal)
 {
-    setSize(460, 420);
+    setSize(460, 580);
 
     // --- COM ポート ---
     addAndMakeVisible(labelPort);
@@ -125,6 +125,15 @@ SPCPlayEditor::SPCPlayEditor(SPCPlayProcessor& p)
     sliderAdsr2.setTextBoxStyle(juce::Slider::TextBoxRight, false, 40, 20);
     sliderAdsr2.onValueChange = [this] { *processor.paramAdsr2 = (int)sliderAdsr2.getValue(); };
 
+    // --- ログ ---
+    addAndMakeVisible(logArea);
+    logArea.setMultiLine(true);
+    logArea.setReadOnly(true);
+    logArea.setScrollbarsShown(true);
+    logArea.applyFontToAllText(juce::Font(juce::FontOptions().withName(juce::Font::getDefaultMonospacedFontName()).withHeight(11.0f)));
+    logArea.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff1a1a1a));
+    logArea.setColour(juce::TextEditor::textColourId,       juce::Colours::lightgreen);
+
     startTimer(500);
 }
 
@@ -207,6 +216,10 @@ void SPCPlayEditor::resized()
     makeParamRow(labelSrcn,  sliderSrcn);
     makeParamRow(labelAdsr1, sliderAdsr1);
     makeParamRow(labelAdsr2, sliderAdsr2);
+
+    // ログエリア
+    area.removeFromTop(4);
+    logArea.setBounds(area);
 }
 
 void SPCPlayEditor::timerCallback()
@@ -234,6 +247,15 @@ void SPCPlayEditor::timerCallback()
     labelInit.setText(status, juce::dontSendNotification);
     labelInit.setColour(juce::Label::textColourId,
                         (status == "Ready") ? juce::Colours::limegreen : juce::Colours::white);
+
+    // ログ追記
+    auto logs = processor.popLogs();
+    if (!logs.isEmpty())
+    {
+        logArea.moveCaretToEnd();
+        for (auto& line : logs)
+            logArea.insertTextAtCaret(line + "\n");
+    }
 }
 
 void SPCPlayEditor::refreshPortList()

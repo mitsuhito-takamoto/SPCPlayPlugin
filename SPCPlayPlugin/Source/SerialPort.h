@@ -25,8 +25,8 @@ public:
     void aputWrite(int portIndex, uint8_t data);
     uint8_t aputRead(int portIndex);
 
-    // SPC700 がコマンドをエコーするまで待つ
-    void waitAck(uint8_t cmd);
+    // SPC700 がコマンドをエコーするまで待つ。成功=true、タイムアウト=false
+    bool waitAck(uint8_t cmd);
 
     static constexpr int ACK_TIMEOUT_MS = 200;
 

@@ -107,6 +107,10 @@ public:
     float getInitProgress() const { return initProgress.load(); }
     juce::String getInitStatus() const { juce::ScopedLock sl(statusLock); return initStatus; }
 
+    // ログ (UI から定期ポーリングして表示)
+    void addLog(const juce::String& line);
+    juce::StringArray popLogs(); // ログを取り出してクリア
+
     static juce::StringArray getAvailablePorts();
 
     juce::AudioParameterInt* paramSrcn   = nullptr;
@@ -130,6 +134,10 @@ private:
     std::atomic<float>                initProgress { 0.0f };
     mutable juce::CriticalSection     statusLock;
     juce::String                      initStatus;
+
+    // ログバッファ
+    mutable juce::CriticalSection     logLock;
+    juce::StringArray                 logBuffer;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SPCPlayProcessor)
 };

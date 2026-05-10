@@ -122,17 +122,17 @@ uint8_t SerialPort::aputRead(int portIndex)
     return 0;
 }
 
-void SerialPort::waitAck(uint8_t cmd)
+bool SerialPort::waitAck(uint8_t cmd)
 {
     for (int i = 0; i < ACK_TIMEOUT_MS; i++)
     {
         if (aputRead(0) == cmd)
         {
             aputWrite(0, 0x00);
-            return;
+            return true;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    // タイムアウト: DIN0 をクリアして続行
     aputWrite(0, 0x00);
+    return false;
 }

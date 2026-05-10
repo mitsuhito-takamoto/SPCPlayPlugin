@@ -8,7 +8,8 @@ SPCPlayProcessor::SPCPlayProcessor()
     addParameter(paramAdsr1 = new juce::AudioParameterInt("adsr1", "ADSR1", 0, 255, 0xFF));
     addParameter(paramAdsr2 = new juce::AudioParameterInt("adsr2", "ADSR2", 0, 255, 0xEC));
 
-    voices = std::make_unique<VoiceManager>(serial);
+    voices = std::make_unique<VoiceManager>(serial,
+        [this](const std::string& msg) { addLog(juce::String(msg)); });
     midiWorker.start(voices.get());
 }
 
@@ -134,6 +135,22 @@ void SPCPlayProcessor::startInit(const juce::String& spcFilePath)
 
     initThread = std::make_unique<InitThread>(*this, spcFilePath);
     initThread->startThread();
+}
+
+void SPCPlayProcessor::addLog(const juce::String& line)
+{
+    juce::ScopedLock sl(logLock);
+    logBuffer.add(line);
+    if (logBuffer.size() > 200)
+        logBuffer.remove(0);
+}
+
+juce::StringArray SPCPlayProcessor::popLogs()
+{
+    juce::ScopedLock sl(logLock);
+    juce::StringArray out;
+    out.swapWith(logBuffer);
+    return out;
 }
 
 juce::StringArray SPCPlayProcessor::getAvailablePorts()
