@@ -1,0 +1,3 @@
+[submodule "SPCPlayPlugin/JUCE"]
+	path = SPCPlayPlugin/JUCE
+	url = https://github.com/juce-framework/JUCE.git
