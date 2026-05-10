@@ -21,6 +21,7 @@ private:
     // シリアル接続 UI
     juce::Label      labelPort   { {}, "COM Port:" };
     juce::ComboBox   comboPort;
+    juce::TextButton btnRefresh  { "Refresh" };
     juce::TextButton btnConnect  { "Connect" };
     juce::Label      labelStatus { {}, "Disconnected" };
 

@@ -10,6 +10,10 @@ SPCPlayEditor::SPCPlayEditor(SPCPlayProcessor& p)
     addAndMakeVisible(comboPort);
     refreshPortList();
 
+    // Refresh ボタン
+    addAndMakeVisible(btnRefresh);
+    btnRefresh.onClick = [this] { refreshPortList(); };
+
     // 接続ボタン
     addAndMakeVisible(btnConnect);
     btnConnect.onClick = [this]
@@ -92,10 +96,12 @@ void SPCPlayEditor::resized()
     // 接続行
     auto row = area.removeFromTop(28);
     labelPort.setBounds(row.removeFromLeft(80));
-    comboPort.setBounds(row.removeFromLeft(120));
-    row.removeFromLeft(6);
-    btnConnect.setBounds(row.removeFromLeft(90));
-    row.removeFromLeft(6);
+    comboPort.setBounds(row.removeFromLeft(100));
+    row.removeFromLeft(4);
+    btnRefresh.setBounds(row.removeFromLeft(60));
+    row.removeFromLeft(4);
+    btnConnect.setBounds(row.removeFromLeft(80));
+    row.removeFromLeft(4);
     labelStatus.setBounds(row);
 
     area.removeFromTop(8);
