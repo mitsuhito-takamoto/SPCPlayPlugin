@@ -18,6 +18,9 @@ public:
     void close();
     bool isOpen() const;
 
+    // Arduino リセット (initAPU コマンド)
+    void sendReset();
+
     // PORT0-3 への書き込み / 読み込み
     void aputWrite(int portIndex, uint8_t data);
     uint8_t aputRead(int portIndex);

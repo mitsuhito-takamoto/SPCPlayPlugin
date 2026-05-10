@@ -96,6 +96,11 @@ std::string SerialPort::readLine()
 #endif
 }
 
+void SerialPort::sendReset()
+{
+    writeString("I\n");
+}
+
 void SerialPort::aputWrite(int portIndex, uint8_t data)
 {
     std::ostringstream ss;

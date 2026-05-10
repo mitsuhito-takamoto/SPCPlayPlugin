@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "SerialPort.h"
 #include "VoiceManager.h"
+#include "SPCLoader.h"
 
 // MIDI メッセージを専用スレッドで処理するキュー
 class MidiWorker : private juce::Thread
@@ -100,6 +101,12 @@ public:
     void closeMidiDevice();
     bool isMidiDeviceOpen() const { return midiInput != nullptr; }
 
+    // SPC ドライバー初期化 (バックグラウンドスレッドで実行)
+    void startInit(const juce::String& spcFilePath);
+    bool isInitializing() const { return initThread != nullptr && initThread->isThreadRunning(); }
+    float getInitProgress() const { return initProgress.load(); }
+    juce::String getInitStatus() const { juce::ScopedLock sl(statusLock); return initStatus; }
+
     static juce::StringArray getAvailablePorts();
 
     juce::AudioParameterInt* paramSrcn   = nullptr;
@@ -117,6 +124,12 @@ private:
     std::unique_ptr<VoiceManager>     voices;
     MidiWorker                        midiWorker;
     std::unique_ptr<juce::MidiInput>  midiInput;
+
+    // 初期化スレッド
+    std::unique_ptr<juce::Thread>     initThread;
+    std::atomic<float>                initProgress { 0.0f };
+    mutable juce::CriticalSection     statusLock;
+    juce::String                      initStatus;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SPCPlayProcessor)
 };

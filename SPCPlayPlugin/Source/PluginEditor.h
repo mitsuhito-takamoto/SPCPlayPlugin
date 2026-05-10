@@ -19,21 +19,30 @@ private:
 
     SPCPlayProcessor& processor;
 
-    // シリアル接続 UI
+    // --- シリアル接続 ---
     juce::Label      labelPort    { {}, "COM Port:" };
     juce::ComboBox   comboPort;
     juce::TextButton btnRefresh   { "Refresh" };
     juce::TextButton btnConnect   { "Connect" };
     juce::Label      labelStatus  { {}, "Disconnected" };
 
-    // MIDI デバイス選択 UI
-    juce::Label      labelMidi    { {}, "MIDI In:" };
+    // --- MIDI デバイス ---
+    juce::Label      labelMidi       { {}, "MIDI In:" };
     juce::ComboBox   comboMidi;
-    juce::TextButton btnMidiRefresh { "Refresh" };
-    juce::TextButton btnMidiOpen    { "Open" };
+    juce::TextButton btnMidiRefresh  { "Refresh" };
+    juce::TextButton btnMidiOpen     { "Open" };
     juce::Label      labelMidiStatus { {}, "Closed" };
 
-    // パラメータ UI
+    // --- SPC 初期化 ---
+    juce::Label      labelSpc    { {}, "SPC File:" };
+    juce::TextEditor editSpcPath;
+    juce::TextButton btnBrowse   { "..." };
+    juce::TextButton btnInit     { "Init HW" };
+    juce::Label      labelInit   { {}, "" };
+    juce::ProgressBar progressBar;
+    double           progressVal = 0.0;
+
+    // --- パラメータ ---
     juce::Label  labelSrcn  { {}, "Sample #" };
     juce::Slider sliderSrcn;
     juce::Label  labelAdsr1 { {}, "ADSR1 (hex)" };
@@ -41,8 +50,8 @@ private:
     juce::Label  labelAdsr2 { {}, "ADSR2 (hex)" };
     juce::Slider sliderAdsr2;
 
-    // MIDI デバイス情報 (identifier 保持用)
-    juce::Array<juce::MidiDeviceInfo> midiDevices;
+    juce::Array<juce::MidiDeviceInfo>  midiDevices;
+    std::unique_ptr<juce::FileChooser> fileChooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SPCPlayEditor)
 };

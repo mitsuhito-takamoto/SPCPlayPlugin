@@ -27,6 +27,7 @@ target_sources(SPCPlayPlugin
         Source/PluginEditor.cpp
         Source/SerialPort.cpp
         Source/VoiceManager.cpp
+        Source/SPCLoader.cpp
 )
 
 target_compile_options(SPCPlayPlugin PRIVATE

@@ -90,6 +90,52 @@ void SPCPlayProcessor::closeMidiDevice()
     }
 }
 
+void SPCPlayProcessor::startInit(const juce::String& spcFilePath)
+{
+    if (isInitializing()) return;
+
+    initProgress.store(0.0f);
+    {
+        juce::ScopedLock sl(statusLock);
+        initStatus = "Initializing...";
+    }
+
+    // ラムダをスレッドで実行
+    struct InitThread : public juce::Thread
+    {
+        SPCPlayProcessor& proc;
+        juce::String spcPath;
+        InitThread(SPCPlayProcessor& p, const juce::String& path)
+            : Thread("SPCInit"), proc(p), spcPath(path) {}
+
+        void run() override
+        {
+            juce::File f(spcPath);
+            if (!f.existsAsFile())
+            {
+                juce::ScopedLock sl(proc.statusLock);
+                proc.initStatus = "SPC file not found: " + spcPath;
+                return;
+            }
+
+            juce::MemoryBlock data;
+            f.loadFileAsData(data);
+
+            auto result = SPCLoader::upload(
+                proc.serial,
+                reinterpret_cast<const uint8_t*>(data.getData()),
+                data.getSize(),
+                [&](float p) { proc.initProgress.store(p); });
+
+            juce::ScopedLock sl(proc.statusLock);
+            proc.initStatus = result.empty() ? "Ready" : juce::String(result);
+        }
+    };
+
+    initThread = std::make_unique<InitThread>(*this, spcFilePath);
+    initThread->startThread();
+}
+
 juce::StringArray SPCPlayProcessor::getAvailablePorts()
 {
     juce::StringArray ports;
