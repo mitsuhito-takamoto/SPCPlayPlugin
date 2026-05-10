@@ -204,49 +204,6 @@ main:
 
     CALL !dsp_init
 
-    ; [TEST] 起動直後に Voice 0 で C4 を強制発音
-    MOV DSPADDR, #$04
-    MOV DSPDATA, #$00      ; V0SRCN = sample 0
-    MOV DSPADDR, #$05
-    MOV DSPDATA, #$FF      ; V0ADSR1 = instant attack
-    MOV DSPADDR, #$06
-    MOV DSPDATA, #$E0      ; V0ADSR2 = max sustain
-    MOV DSPADDR, #$00
-    MOV DSPDATA, #$7F      ; V0VVOLL = max
-    MOV DSPADDR, #$01
-    MOV DSPDATA, #$7F      ; V0VVOLR = max
-    MOV DSPADDR, #$02
-    MOV DSPDATA, #$00      ; V0PITCHL ($1000 = C4)
-    MOV DSPADDR, #$03
-    MOV DSPDATA, #$10      ; V0PITCHH
-    MOV DSPADDR, #DSP_KON
-    MOV DSPDATA, #$01      ; KON voice 0
-
-    ; [DIAG] DSP がサンプルを処理するまで約 450ms 待機
-    ; SPC700 @ 1.024MHz: 255*255*~7cycles ≈ 450ms
-    MOV Y, #$FF
-diag_wait_outer:
-    MOV X, #$FF
-diag_wait_inner:
-    NOP
-    DEC X
-    BNE diag_wait_inner
-    DEC Y
-    BNE diag_wait_outer
-
-    ; [DIAG] DSP レジスターを読み返して PORT1-3 で PC に報告
-    MOV DSPADDR, #$7C        ; ENDX: bit N = voice N がサンプル末尾に達した
-    MOV A, DSPDATA
-    MOV PORT1, A             ; PORT1 = ENDX
-
-    MOV DSPADDR, #DSP_MVOLL  ; $0C: マスターボリューム左
-    MOV A, DSPDATA
-    MOV PORT2, A             ; PORT2 = MVOLL
-
-    MOV DSPADDR, #DSP_DIR    ; $5D: サンプルディレクトリ base page
-    MOV A, DSPDATA
-    MOV PORT3, A             ; PORT3 = DIR
-
     MOV PORT0, #READY_SIGNAL
 
 ; ============================================================

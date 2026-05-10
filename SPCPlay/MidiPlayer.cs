@@ -142,20 +142,16 @@ namespace SPCPlay
         // DIN0 を SPC700 が読む前にクリアするレースコンディションが起きる。
         private void WaitAck(int cmd)
         {
-            int firstDout = -1;
             for (int i = 0; i < 200; i++)
             {
-                int dout = AputRead(0);
-                if (i == 0) firstDout = dout;
-                if (dout == cmd)
+                if (AputRead(0) == cmd)
                 {
                     AputWrite(0, 0x00);
-                    Console.WriteLine(string.Format("  [ACK] OK iter={0} first=0x{1:X2}", i, firstDout));
                     return;
                 }
                 Thread.Sleep(1);
             }
-            Console.WriteLine(string.Format("[警告] ACK タイムアウト cmd=0x{0:X2} first=0x{1:X2}", cmd, firstDout));
+            Console.WriteLine("[警告] ACK タイムアウト");
             AputWrite(0, 0x00);
         }
 
