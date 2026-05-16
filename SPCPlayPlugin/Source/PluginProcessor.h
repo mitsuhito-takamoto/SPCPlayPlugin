@@ -121,7 +121,8 @@ private:
     // MidiInputCallback: MIDI デバイスから直接呼ばれる
     void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& msg) override
     {
-        midiWorker.post(msg);
+        if (!isInitializing())
+            midiWorker.post(msg);
     }
 
     SerialPort                        serial;

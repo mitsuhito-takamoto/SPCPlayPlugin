@@ -26,7 +26,7 @@ void SPCPlayProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                                     juce::MidiBuffer& midiMessages)
 {
     buffer.clear();
-    if (!serial.isOpen()) return;
+    if (!serial.isOpen() || isInitializing()) return;
 
     for (const auto meta : midiMessages)
         midiWorker.post(meta.getMessage());
@@ -116,6 +116,7 @@ void SPCPlayProcessor::startInit(const juce::String& spcFilePath)
             {
                 juce::ScopedLock sl(proc.statusLock);
                 proc.initStatus = "SPC file not found: " + spcPath;
+                proc.midiWorker.start(proc.voices.get());
                 return;
             }
 
@@ -128,11 +129,15 @@ void SPCPlayProcessor::startInit(const juce::String& spcFilePath)
                 data.getSize(),
                 [&](float p) { proc.initProgress.store(p); });
 
-            juce::ScopedLock sl(proc.statusLock);
-            proc.initStatus = result.empty() ? "Ready" : juce::String(result);
+            {
+                juce::ScopedLock sl(proc.statusLock);
+                proc.initStatus = result.empty() ? "Ready" : juce::String(result);
+            }
+            proc.midiWorker.start(proc.voices.get());
         }
     };
 
+    midiWorker.stop();
     initThread = std::make_unique<InitThread>(*this, spcFilePath);
     initThread->startThread();
 }

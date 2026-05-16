@@ -20,13 +20,18 @@ void VoiceManager::sendNoteOn(int note, int velocity)
         log(ss.str());
     }
 
-    serial.aputWrite(3, static_cast<uint8_t>(voice));
-    serial.aputWrite(2, static_cast<uint8_t>(velocity));
-    serial.aputWrite(1, static_cast<uint8_t>(note));
+    // 診断: DIN0=$01 を書いた後、RDパルスを一切出さずに500ms待ち、最後に1回だけ読む。
+    // 仮説: 毎回のaputRead(RDパルス)がDINラッチをリセットしていた。
     serial.aputWrite(0, CMD_NOTE_ON);
-
-    bool ack = serial.waitAck(CMD_NOTE_ON);
-    log(ack ? "  ACK OK" : "  ACK TIMEOUT");
+    std::this_thread::sleep_for(std::chrono::milliseconds(500)); // RDなし
+    uint8_t dout = serial.aputRead(0); // 1回だけ読む
+    {
+        std::ostringstream ss;
+        ss << "  DOUT0 after 500ms no-poll = 0x" << std::uppercase << std::hex
+           << std::setw(2) << std::setfill('0') << static_cast<int>(dout);
+        log(ss.str());
+    }
+    serial.aputWrite(0, 0x00);
 }
 
 void VoiceManager::sendNoteOff(int note)
@@ -50,8 +55,8 @@ void VoiceManager::sendNoteOff(int note)
     serial.aputWrite(1, static_cast<uint8_t>(note));
     serial.aputWrite(0, CMD_NOTE_OFF);
 
-    bool ack = serial.waitAck(CMD_NOTE_OFF);
-    log(ack ? "  ACK OK" : "  ACK TIMEOUT");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    serial.aputWrite(0, 0x00);
     releaseVoice(voice);
 }
 
