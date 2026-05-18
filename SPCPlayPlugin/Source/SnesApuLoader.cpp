@@ -33,19 +33,18 @@ typedef uint32_t (__stdcall *FnTransmitSPCEx) (TRANSMITSPCEXCALLBACK* pTable);
 
 // TransmitSPCEx から呼ばれるグローバルポインター。
 // upload() は単一スレッドで呼ぶ前提なのでスレッドセーフ考慮不要。
-static SerialPort* g_serial   = nullptr;
-static int         g_readCnt  = 0;
-static int         g_writeCnt = 0;
-static int         g_firstAddr = -1, g_firstVal = -1;
-static int         g_lastAddr  = -1, g_lastVal  = -1;
+static SerialPort*                          g_serial     = nullptr;
+static int                                  g_readCnt    = 0;
+static int                                  g_writeCnt   = 0;
+static SnesApuLoader::ProgressFn            g_onProgress = nullptr;
+
+// TransmitSPCEx の書き込み総数実績 (~14900)。進捗推定に使う。
+static constexpr int EXPECTED_WRITES = 15000;
 
 static int __stdcall cbRead(int address)
 {
-    int val = g_serial ? static_cast<int>(g_serial->aputRead(address)) : 0;
-    if (g_readCnt == 0) { g_firstAddr = address; g_firstVal = val; }
-    g_lastAddr = address; g_lastVal = val;
     ++g_readCnt;
-    return val;
+    return g_serial ? static_cast<int>(g_serial->aputRead(address)) : 0;
 }
 
 static void __stdcall cbWrite(int address, int data)
@@ -53,6 +52,14 @@ static void __stdcall cbWrite(int address, int data)
     ++g_writeCnt;
     if (!g_serial) return;
     g_serial->aputWrite(address, static_cast<uint8_t>(data));
+
+    // 100 書き込みごとに進捗を 2%→97% の範囲で更新
+    if (g_onProgress && (g_writeCnt % 100) == 0)
+    {
+        float p = 0.02f + (static_cast<float>(g_writeCnt) / EXPECTED_WRITES) * 0.95f;
+        if (p > 0.97f) p = 0.97f;
+        g_onProgress(p);
+    }
 }
 
 // ---------- upload 実装 ----------
@@ -94,10 +101,10 @@ std::string SnesApuLoader::upload(SerialPort& serial,
         spcBuf.resize(SNESAPU_MIN_SIZE, 0);
 
     // 4. コールバック経由で SerialPort にアクセスできるようグローバルをセット
-    g_serial    = &serial;
-    g_readCnt   = 0;
-    g_writeCnt  = 0;
-    g_firstAddr = g_firstVal = g_lastAddr = g_lastVal = -1;
+    g_serial     = &serial;
+    g_readCnt    = 0;
+    g_writeCnt   = 0;
+    g_onProgress = onProgress;
 
     // 5. DLL に SPC ファイルを読み込ませる
     fnLoadSPC(spcBuf.data());
@@ -145,18 +152,16 @@ std::string SnesApuLoader::upload(SerialPort& serial,
 
     uint32_t result = fnTransmit(&table);
 
-    g_serial = nullptr;
+    g_serial     = nullptr;
+    g_onProgress = nullptr;
     FreeLibrary(hDll);
 
     if (result != 0)
     {
-        char msg[256];
+        char msg[192];
         snprintf(msg, sizeof(msg),
-                 "TransmitSPCEx 失敗: 0x%08X (R=%d W=%d first=[%d:$%02X] last=[%d:$%02X] aaWait=%dms)",
-                 result, g_readCnt, g_writeCnt,
-                 g_firstAddr, g_firstVal,
-                 g_lastAddr,  g_lastVal,
-                 aaWaitMs);
+                 "TransmitSPCEx 失敗: 0x%08X (R=%d W=%d aaWait=%dms)",
+                 result, g_readCnt, g_writeCnt, aaWaitMs);
         return msg;
     }
 
