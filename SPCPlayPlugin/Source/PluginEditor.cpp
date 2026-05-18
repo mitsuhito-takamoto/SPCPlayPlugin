@@ -98,6 +98,8 @@ SPCPlayEditor::SPCPlayEditor(SPCPlayProcessor& p)
     };
 
     addAndMakeVisible(labelInit);
+    labelInit.setMinimumHorizontalScale(1.0f);                     // 水平圧縮禁止 → 折り返しを促す
+    labelInit.setJustificationType(juce::Justification::topLeft);  // 複数行は左上から
     addAndMakeVisible(progressBar);
 
     // --- パラメータ ---
@@ -197,13 +199,16 @@ void SPCPlayEditor::resized()
         area.removeFromTop(4);
     }
 
-    // 初期化状態行
+    // 初期化状態行 (progress + ステータスラベル)
     {
         auto row = area.removeFromTop(22);
         progressBar.setBounds(row.removeFromLeft(120));
-        row.removeFromLeft(6);
+        area.removeFromTop(2);
+    }
+    {
+        auto row = area.removeFromTop(52);
         labelInit.setBounds(row);
-        area.removeFromTop(6);
+        area.removeFromTop(4);
     }
 
     // パラメータ行

@@ -204,6 +204,7 @@ main:
 
     CALL !dsp_init
 
+    MOV PORT1, #$55        ; 診断: dsp_init完了マーカー (DOUT1=$55)
     MOV PORT0, #READY_SIGNAL
 
 ; ============================================================
@@ -235,6 +236,7 @@ main_loop:
     ; 【意図】PC がコマンドを書き込むまで $00 が続くのでここでループする。
     ; [C] cmd = RAM[PORT0];
     MOV A, PORT0
+    MOV PORT1, A          ; 診断: DOUT1 = SPC700が読んだDIN0の値
     ; [C] if (cmd == 0x00) continue;
     CMP A, #$00           ; A - 0 でフラグ更新 (A 自体は変化しない)
     BEQ main_loop         ; Z=1 (ゼロ) なら先頭に戻る

@@ -26,6 +26,9 @@ public:
     // RX バッファをクリア (ゴミデータ除去)
     void flushRx();
 
+    // TX バッファが空になる（全データが物理的に送信される）まで待つ
+    void drainTx();
+
     // PORT0-3 への書き込み / 読み込み
     void aputWrite(int portIndex, uint8_t data);
     uint8_t aputRead(int portIndex);
@@ -34,6 +37,10 @@ public:
     // onValueChange: DOUT0 の値が変わるたびに呼ばれる (診断用)
     bool waitAck(uint8_t cmd, uint8_t* lastRead = nullptr,
                  std::function<void(uint8_t)> onValueChange = nullptr);
+
+    // Arduino 自己テスト: Arduino が PC を介さず直接 DIN0=$01 を書き込み DOUT0 を返す
+    // 戻り値: DOUT0 の値 (0xFF = タイムアウト)
+    uint8_t arduinoWrite01Test();
 
     static constexpr int ACK_TIMEOUT_MS = 200;
 

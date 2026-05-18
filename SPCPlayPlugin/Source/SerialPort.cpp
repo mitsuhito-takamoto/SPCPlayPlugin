@@ -129,6 +129,15 @@ void SerialPort::flushRx()
 #endif
 }
 
+void SerialPort::drainTx()
+{
+#ifdef _WIN32
+    std::lock_guard<std::mutex> g(ioMutex);
+    if (hSerial != INVALID_HANDLE_VALUE)
+        FlushFileBuffers(hSerial);
+#endif
+}
+
 void SerialPort::aputWrite(int portIndex, uint8_t data)
 {
     std::lock_guard<std::mutex> g(ioMutex);
@@ -161,6 +170,34 @@ uint8_t SerialPort::aputRead(int portIndex)
             return parseReadValue(line);
     }
     return 0;
+}
+
+uint8_t SerialPort::arduinoWrite01Test()
+{
+    std::lock_guard<std::mutex> g(ioMutex);
+    writeString("T\n");
+
+    // T コマンドは Arduino 内で 1000ms 待機するため 3s タイムアウト
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
+    std::string acc;
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+#ifdef _WIN32
+        char c = 0;
+        DWORD rd = 0;
+        if (!ReadFile(hSerial, &c, 1, &rd, nullptr) || rd == 0)
+            continue;
+        if (c == '\n')
+        {
+            if (acc.size() >= 3 && acc[0] == 'T')
+                return static_cast<uint8_t>(std::stoi(acc.substr(1, 2), nullptr, 16));
+            acc.clear();
+        }
+        else if (c != '\r')
+            acc += c;
+#endif
+    }
+    return 0xFF;  // timeout
 }
 
 bool SerialPort::waitAck(uint8_t cmd, uint8_t* lastRead,

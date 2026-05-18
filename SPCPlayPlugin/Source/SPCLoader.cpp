@@ -56,65 +56,98 @@ std::string SPCLoader::upload(SerialPort& serial,
     if (!bootDetected)
         return "IPL ROM not detected ($AA/$BB timeout)";
 
-    // 3. Begin transfer
-    // Set start address (0x0000) and first byte, then send $CC as trigger.
-    // SPC700 IPL ROM sees $CC on DIN0, stores first byte, echoes $CC on DOUT0.
-    serial.aputWrite(3, 0x00);       // addr high
-    serial.aputWrite(2, 0x00);       // addr low
-    serial.aputWrite(1, ram[0]);     // first byte
-    serial.aputWrite(0, 0xCC);       // trigger (special start marker)
+    // 3. Trigger: addr=0x0000, first byte, $CC marker
+    serial.aputWrite(3, 0x00);
+    serial.aputWrite(2, 0x00);
+    serial.aputWrite(1, ram[0]);
+    serial.aputWrite(0, 0xCC);
 
-    // Wait for SPC700 to echo $CC back
-    if (!waitForPort(serial, 0, 0xCC, 3000))
-        return "Transfer start failed (no $CC echo)";
+    // 4. Wait for $CC echo (IPL ROM processed the trigger)
+    if (!waitForPort(serial, 0, 0xCC, 5000))
+        return "trigger timeout: $CC not echoed";
 
-    // 4. Upload remaining 65535 bytes without per-byte echo verification.
-    // Counter cycles 1..255 (never 0, which is the execute command).
-    // We stream all writes without reading DOUT0 in the loop — reading
-    // forces the Arduino to switch the data bus INPUT/OUTPUT repeatedly,
-    // which appeared to prevent DIN0 from latching on the APUIO chip.
-    uint8_t counter = 0;
-    const auto nextCounter = [&]() -> uint8_t {
-        counter = (counter >= 0xFF) ? 1 : counter + 1;
-        return counter;
-    };
+    if (onProgress) onProgress(0.03f);
 
-    for (uint32_t addr = 1; addr < SPC_RAM_SIZE; addr++)
+    // 5. Find working counter using full 4-port writes (DIN3/DIN2/DIN1/DIN0).
+    //    All previous attempts used DIN0 alone or DIN1+DIN0, which left DIN3/DIN2
+    //    at trigger values (addr $0000).  Writing all four ports matches the
+    //    canonical SNES → APU protocol and gives the SPC700 a valid address context.
+    //    Target: addr $0001, data = ram[1].
+    serial.drainTx();
+    serial.flushRx();   // purge any stale RX bytes accumulated during waitForPort polling
+
+    uint8_t foundCounter = 0;
     {
-        uint8_t cnt = nextCounter();
-        serial.aputWrite(1, ram[addr]);
-        serial.aputWrite(0, cnt);
+        char sweepLog[384] = {};
+        int logPos = 0;
 
-        if (onProgress && (addr % 4096 == 0))
-            onProgress(static_cast<float>(addr) / SPC_RAM_SIZE);
+        // Probe a wide range of counter values.  Include low values ($01/$02) that
+        // differ from $CC in many bits, sequential values ($CD) and the original set.
+        static const uint8_t probes[] = {
+            0x01, 0x02, 0xCD, 0xCE, 0xCF, 0xC4, 0xC8, 0x55, 0xAA, 0xFF
+        };
+
+        for (uint8_t probe : probes)
+        {
+            // Full 4-port sequence: addr=$0001, data=ram[1], counter=probe
+            serial.aputWrite(3, 0x00);
+            serial.aputWrite(2, 0x01);
+            serial.aputWrite(1, ram[1]);
+            serial.aputWrite(0, probe);
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            uint8_t echo = serial.aputRead(0);
+            logPos += snprintf(sweepLog + logPos, sizeof(sweepLog) - logPos,
+                               "$%02X->%02X ", probe, echo);
+            if (echo != 0xCC)
+            {
+                foundCounter = echo;
+                break;
+            }
+        }
+
+        if (foundCounter == 0)
+        {
+            uint8_t tResult = serial.arduinoWrite01Test();
+            char msg[448];
+            snprintf(msg, sizeof(msg),
+                     "all_fail DOUT1=%02X T=%02X [%s]",
+                     serial.aputRead(1), tResult, sweepLog);
+            return msg;
+        }
     }
 
-    // Let serial TX drain and SPC700 process the final byte before execute.
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    if (onProgress) onProgress(0.05f);
+
+    // 6. Bulk transfer: addr 2..0xFFFF
+    uint8_t counter = foundCounter;
+    const auto nextCounter = [&]() -> uint8_t {
+        return (counter == 0xFF) ? (counter = 0x01) : ++counter;
+    };
+
+    for (uint32_t addr = 2; addr < SPC_RAM_SIZE; addr++)
+    {
+        serial.aputWrite(1, ram[addr]);
+        serial.aputWrite(0, nextCounter());
+
+        if (onProgress && (addr % 4096 == 0))
+            onProgress(0.05f + 0.93f * static_cast<float>(addr) / SPC_RAM_SIZE);
+    }
+
+    serial.drainTx();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
     if (onProgress) onProgress(0.98f);
 
-    // 5. Execute: write entry PC and trigger with 0x00
+    // 7. Execute: entry PC + $00 trigger
     serial.aputWrite(3, static_cast<uint8_t>(entryPC >> 8));
     serial.aputWrite(2, static_cast<uint8_t>(entryPC & 0xFF));
     serial.aputWrite(1, 0x00);
-    serial.aputWrite(0, 0x00); // 0x00 = execute command
+    serial.aputWrite(0, 0x00);
 
-    // 6. Wait for SPC driver READY_SIGNAL ($CC)
+    // 8. Wait for SPC driver READY ($CC)
     if (!waitForPort(serial, 0, 0xCC, 5000))
-        return "Driver timeout (no READY_SIGNAL $CC)";
-
-    // 7. READY直後の診断: DIN0=$01を送りDOUT0の変化を確認
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    serial.aputWrite(0, 0x01);
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    uint8_t diag = serial.aputRead(0);
-    serial.aputWrite(0, 0x00); // ACK
-
-    char diagMsg[64];
-    snprintf(diagMsg, sizeof(diagMsg),
-             "DIAG: READY->DIN0=$01->DOUT0=0x%02X (expect 0x01)", diag);
+        return "driver timeout after execute";
 
     if (onProgress) onProgress(1.0f);
-    return diagMsg; // 常に診断結果を返す（ステータスに表示）
+    return "";
 }
