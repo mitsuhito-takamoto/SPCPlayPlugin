@@ -223,3 +223,4 @@ tools/
 # IDE ローカル設定
 .claude/
 snesapu_arduino/.theia/
+SPCPlayPlugin/build_x86

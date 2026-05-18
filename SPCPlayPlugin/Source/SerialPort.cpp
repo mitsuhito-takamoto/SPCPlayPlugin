@@ -92,7 +92,7 @@ std::string SerialPort::readLine()
 {
 #ifdef _WIN32
     std::string result;
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
     while (std::chrono::steady_clock::now() < deadline)
     {
         char c = 0;
@@ -162,7 +162,7 @@ uint8_t SerialPort::aputRead(int portIndex)
     ss << 'R' << portIndex << '\n';
     writeString(ss.str());
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
     while (std::chrono::steady_clock::now() < deadline)
     {
         const auto line = readLine();

@@ -1,0 +1,179 @@
+#ifdef _WIN32
+
+#include "SnesApuLoader.h"
+#include <windows.h>
+#include <thread>
+#include <chrono>
+#include <vector>
+#include <cstdio>
+
+// ---------- snesapu.dll API 定義 ----------
+
+// C# では delegate のデフォルトが __stdcall (Winapi) なので、
+// コールバック関数ポインターも __stdcall で宣言する。
+typedef int  (__stdcall *PCallbackPortRead) (int address);
+typedef void (__stdcall *PCallbackPortWrite)(int address, int data);
+
+// C# [StructLayout(LayoutKind.Sequential)] に合わせて 4 バイト境界で揃える。
+#pragma pack(push, 4)
+struct TRANSMITSPCEXCALLBACK {
+    uint32_t           cbSize;          // sizeof(TRANSMITSPCEXCALLBACK)
+    uint32_t           transmitType;    // 0x01=echo確認 | 0x02=callback使用
+    uint32_t           bScript700;      // 0
+    PCallbackPortRead  pCallbackRead;   // int __stdcall(int port)
+    PCallbackPortWrite pCallbackWrite;  // void __stdcall(int port, int data)
+};
+#pragma pack(pop)
+
+// DLL エクスポート関数のシグネチャ (C# 側と同じ __stdcall / Winapi)
+typedef void     (__stdcall *FnLoadSPCFile)   (const uint8_t* pFile);
+typedef uint32_t (__stdcall *FnTransmitSPCEx) (TRANSMITSPCEXCALLBACK* pTable);
+
+// ---------- コールバック ----------
+
+// TransmitSPCEx から呼ばれるグローバルポインター。
+// upload() は単一スレッドで呼ぶ前提なのでスレッドセーフ考慮不要。
+static SerialPort* g_serial   = nullptr;
+static int         g_readCnt  = 0;
+static int         g_writeCnt = 0;
+static int         g_firstAddr = -1, g_firstVal = -1;
+static int         g_lastAddr  = -1, g_lastVal  = -1;
+
+static int __stdcall cbRead(int address)
+{
+    int val = g_serial ? static_cast<int>(g_serial->aputRead(address)) : 0;
+    if (g_readCnt == 0) { g_firstAddr = address; g_firstVal = val; }
+    g_lastAddr = address; g_lastVal = val;
+    ++g_readCnt;
+    return val;
+}
+
+static void __stdcall cbWrite(int address, int data)
+{
+    ++g_writeCnt;
+    if (!g_serial) return;
+    g_serial->aputWrite(address, static_cast<uint8_t>(data));
+}
+
+// ---------- upload 実装 ----------
+
+std::string SnesApuLoader::upload(SerialPort& serial,
+                                  const uint8_t* spcData, size_t spcSize,
+                                  ProgressFn onProgress,
+                                  const std::string& dllPath)
+{
+    // 1. SHVC-SOUND リセット
+    serial.sendReset();
+    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    if (onProgress) onProgress(0.01f);
+
+    // 2. snesapu.dll のロード
+    HMODULE hDll = LoadLibraryA(dllPath.c_str());
+    if (!hDll)
+    {
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "snesapu.dll ロード失敗 (error=%lu, path=%s)",
+                 GetLastError(), dllPath.c_str());
+        return msg;
+    }
+
+    auto fnLoadSPC  = reinterpret_cast<FnLoadSPCFile>  (GetProcAddress(hDll, "LoadSPCFile"));
+    auto fnTransmit = reinterpret_cast<FnTransmitSPCEx>(GetProcAddress(hDll, "TransmitSPCEx"));
+
+    if (!fnLoadSPC || !fnTransmit)
+    {
+        FreeLibrary(hDll);
+        return "snesapu.dll に LoadSPCFile / TransmitSPCEx が見つかりません";
+    }
+
+    // 3. SPC データの準備 (snesapu は最低 66048 バイト要求)
+    static constexpr size_t SNESAPU_MIN_SIZE = 66048;
+    std::vector<uint8_t> spcBuf(spcData, spcData + spcSize);
+    if (spcBuf.size() < SNESAPU_MIN_SIZE)
+        spcBuf.resize(SNESAPU_MIN_SIZE, 0);
+
+    // 4. コールバック経由で SerialPort にアクセスできるようグローバルをセット
+    g_serial    = &serial;
+    g_readCnt   = 0;
+    g_writeCnt  = 0;
+    g_firstAddr = g_firstVal = g_lastAddr = g_lastVal = -1;
+
+    // 5. DLL に SPC ファイルを読み込ませる
+    fnLoadSPC(spcBuf.data());
+    if (onProgress) onProgress(0.02f);
+
+    // 6. TransmitSPCEx でハードウェア転送
+    //    transmitType=0x03: 0x01(echo確認付き転送) | 0x02(コールバック使用)
+    TRANSMITSPCEXCALLBACK table = {};
+    table.cbSize       = sizeof(table);
+    table.transmitType = 0x03;
+    table.bScript700   = 0;
+    table.pCallbackRead  = cbRead;
+    table.pCallbackWrite = cbWrite;
+
+    // TransmitSPCEx 前に DOUT0=$AA/$BB を待つ (最大 2 秒、ウォールクロックベース)
+    uint8_t preDout0 = 0, preDout1 = 0;
+    int aaWaitMs = 0;
+    {
+        auto aaStart    = std::chrono::steady_clock::now();
+        auto aaDeadline = aaStart + std::chrono::milliseconds(2000);
+        while (std::chrono::steady_clock::now() < aaDeadline)
+        {
+            preDout0 = serial.aputRead(0);
+            preDout1 = serial.aputRead(1);
+            if (preDout0 == 0xAA && preDout1 == 0xBB)
+            {
+                aaWaitMs = static_cast<int>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - aaStart).count());
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+
+    if (preDout0 != 0xAA || preDout1 != 0xBB)
+    {
+        FreeLibrary(hDll);
+        char msg[192];
+        snprintf(msg, sizeof(msg),
+                 "SHVC-SOUND boot 失敗: DOUT0=$%02X DOUT1=$%02X ($AA/$BB が来ず 2 秒タイムアウト)",
+                 preDout0, preDout1);
+        return msg;
+    }
+
+    uint32_t result = fnTransmit(&table);
+
+    g_serial = nullptr;
+    FreeLibrary(hDll);
+
+    if (result != 0)
+    {
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "TransmitSPCEx 失敗: 0x%08X (R=%d W=%d first=[%d:$%02X] last=[%d:$%02X] aaWait=%dms)",
+                 result, g_readCnt, g_writeCnt,
+                 g_firstAddr, g_firstVal,
+                 g_lastAddr,  g_lastVal,
+                 aaWaitMs);
+        return msg;
+    }
+
+    if (onProgress) onProgress(0.98f);
+
+    // 7. ドライバー起動確認: SPC700 が $CC を DOUT0 に返すまで待つ
+    for (int i = 0; i < 500; i++)
+    {
+        if (serial.aputRead(0) == 0xCC)
+        {
+            if (onProgress) onProgress(1.0f);
+            return "";  // 成功
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    return "ドライバー起動タイムアウト (TransmitSPCEx 完了後に $CC を受信できず)";
+}
+
+#endif // _WIN32

@@ -20,18 +20,15 @@ void VoiceManager::sendNoteOn(int note, int velocity)
         log(ss.str());
     }
 
-    // 診断: DIN0=$01 を書いた後、RDパルスを一切出さずに500ms待ち、最後に1回だけ読む。
-    // 仮説: 毎回のaputRead(RDパルス)がDINラッチをリセットしていた。
+    // PORT3/2/1 にパラメーターを書いてから PORT0 にコマンドを書く
+    // (SPC700 は PORT0 非ゼロを検出してから PORT1-3 を読む)
+    serial.aputWrite(3, static_cast<uint8_t>(voice));
+    serial.aputWrite(2, static_cast<uint8_t>(velocity));
+    serial.aputWrite(1, static_cast<uint8_t>(note));
     serial.aputWrite(0, CMD_NOTE_ON);
-    std::this_thread::sleep_for(std::chrono::milliseconds(500)); // RDなし
-    uint8_t dout = serial.aputRead(0); // 1回だけ読む
-    {
-        std::ostringstream ss;
-        ss << "  DOUT0 after 500ms no-poll = 0x" << std::uppercase << std::hex
-           << std::setw(2) << std::setfill('0') << static_cast<int>(dout);
-        log(ss.str());
-    }
-    serial.aputWrite(0, 0x00);
+
+    // SPC700 が DOUT0 = CMD_NOTE_ON でACKするまで待ち、$00 でクリア
+    serial.waitAck(CMD_NOTE_ON);
 }
 
 void VoiceManager::sendNoteOff(int note)

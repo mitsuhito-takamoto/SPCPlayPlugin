@@ -539,11 +539,18 @@ note_on:
     ; 【意図】すべてのパラメーターが設定し終わった後に KON を書く。
     ;         KON に書いた瞬間 DSP が BRR データの読み込みを開始して発音する。
     ;         パラメーター設定前に KON すると不正なデータで鳴ってしまうため必ず最後。
-    ; [C] DSP[KON] = 1 << voice;
+    ; [C] DSP[KON] = 1 << voice; /* then clear after >1 DSP sample (31μs) */
     MOV A, ZP_VOICE
     CALL !get_voice_bit      ; A = 1 << voice
     MOV DSPADDR, #DSP_KON
-    MOV DSPDATA, A
+    MOV DSPDATA, A           ; KON セット (発音トリガー)
+    ; KON は 1 DSP サンプル周期 (31μs) の間 HIGH を保てばよい。
+    ; クリアしないと毎サンプル (~31μs) 再トリガーされ silence になる。
+    ; DBNZ Y, rel = 4 cycles; Y=10 → ×10 ≈ 40μs @1MHz (31μs を超える)
+    MOV Y, #10
+kon_wait:
+    DBNZ Y, kon_wait
+    MOV DSPDATA, #$00        ; KON クリア (DSPADDR は $4C のまま)
 
     RET
 

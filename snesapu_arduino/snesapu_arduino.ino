@@ -102,8 +102,8 @@ void loop(void)
         // Set RD
         digitalWrite(RD, LOW);
 
-        __asm__ __volatile__ ("nop");
-        __asm__ __volatile__ ("nop");
+        // Wait for data bus to settle (SHVC-SOUND tri-states until /RD, needs >125ns)
+        delayMicroseconds(2);
 
         // Read data bus
         int i;
@@ -159,9 +159,9 @@ void loop(void)
           tmp >>= 1;
         }
 
-        // WR pulse: 1ms for diagnosis (normally 1.25μs was too short)
+        // WR pulse: 100μs (1.25μs was too short; 1ms caused serial buffer backup)
         digitalWrite(WR, LOW);
-        delay(1);
+        delayMicroseconds(100);
         digitalWrite(WR, HIGH);
 
         break;
