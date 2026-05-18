@@ -20,9 +20,11 @@ void VoiceManager::sendNoteOn(int note, int velocity)
         log(ss.str());
     }
 
-    // PORT3/2/1 にパラメーターを書いてから PORT0 にコマンドを書く
-    // (SPC700 は PORT0 非ゼロを検出してから PORT1-3 を読む)
-    serial.aputWrite(3, static_cast<uint8_t>(voice));
+    // PORT3 = (srcn << 3) | voice  (SPC700 側で上位3ビットを SRCN として抽出)
+    int srcn = curSrcn.load(std::memory_order_relaxed);
+    uint8_t port3 = static_cast<uint8_t>(((srcn & 0x1F) << 3) | (voice & 0x07));
+
+    serial.aputWrite(3, port3);
     serial.aputWrite(2, static_cast<uint8_t>(velocity));
     serial.aputWrite(1, static_cast<uint8_t>(note));
     serial.aputWrite(0, CMD_NOTE_ON);

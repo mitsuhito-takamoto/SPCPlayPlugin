@@ -139,11 +139,12 @@
 .define ZP_CMD   $10   ; 受信コマンド ($01=NoteON, $02=NoteOFF)
 .define ZP_NOTE  $11   ; MIDI ノート番号 (0-127)
 .define ZP_VEL   $12   ; ベロシティ (強さ, 0-127)
-.define ZP_VOICE $13   ; ボイス番号 (0-7)
+.define ZP_VOICE $13   ; ボイス番号 (0-7, PORT3 bits 2-0)
 .define ZP_VBASE $14   ; ボイスベースアドレス (= voice * 16, DSP レジスター計算用)
 .define ZP_PTCHL $15   ; 計算したピッチ値 下位バイト
 .define ZP_PTCHH $16   ; 計算したピッチ値 上位バイト
 .define ZP_TMP   $17   ; 汎用テンポラリ (計算途中の一時退避)
+.define ZP_SRCN  $18   ; サンプル番号 (0-31, PORT3 bits 7-3 から抽出)
 
 ; ============================================================
 ; 定数
@@ -254,9 +255,17 @@ main_loop:
     MOV A, PORT2
     MOV ZP_VEL, A         ; RAM[$12] = A
 
-    ; [C] voice = RAM[PORT3];
+    ; PORT3 = (srcn << 3) | voice
+    ; ZP_VOICE = PORT3 & 0x07, ZP_SRCN = PORT3 >> 3
     MOV A, PORT3
-    MOV ZP_VOICE, A       ; RAM[$13] = A
+    MOV ZP_TMP, A
+    AND A, #$07            ; voice = bits 2-0
+    MOV ZP_VOICE, A
+    MOV A, ZP_TMP
+    LSR A
+    LSR A
+    LSR A                  ; srcn = bits 7-3
+    MOV ZP_SRCN, A
 
     ; --- コマンド振り分け ---
     ; [C] if (cmd == CMD_NOTE_ON) ...
@@ -461,7 +470,7 @@ note_on:
     CLRC
     ADC A, #DSP_VSRCN    ; A = vbase + $04
     MOV DSPADDR, A
-    MOV DSPDATA, #DEFAULT_SRCN
+    MOV DSPDATA, ZP_SRCN   ; PC から受け取ったサンプル番号
 
     ; --- ADSR1: Attack/Decay エンベロープ設定 ---
     ; 【意図】鍵盤を押した後の音量の時間変化 (立ち上がり/減衰) を制御する。

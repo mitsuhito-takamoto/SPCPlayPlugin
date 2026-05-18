@@ -28,6 +28,9 @@ void SPCPlayProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     buffer.clear();
     if (!serial.isOpen() || isInitializing()) return;
 
+    // スライダー値を MidiWorker スレッドへスレッドセーフに伝達
+    voices->setParams(*paramSrcn, *paramAdsr1, *paramAdsr2);
+
     for (const auto meta : midiMessages)
         midiWorker.post(meta.getMessage());
 

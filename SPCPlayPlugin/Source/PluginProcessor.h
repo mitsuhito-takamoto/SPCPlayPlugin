@@ -122,7 +122,10 @@ private:
     void handleIncomingMidiMessage(juce::MidiInput*, const juce::MidiMessage& msg) override
     {
         if (!isInitializing())
+        {
+            voices->setParams(*paramSrcn, *paramAdsr1, *paramAdsr2);
             midiWorker.post(msg);
+        }
     }
 
     SerialPort                        serial;
