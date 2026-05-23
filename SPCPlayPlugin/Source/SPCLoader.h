@@ -12,9 +12,11 @@ public:
     using ProgressFn = std::function<void(float)>; // 0.0 .. 1.0
 
     // SPC ファイルを SHVC-SOUND に転送する (ブロッキング、数十秒かかる)
+    // gameSpcData: BRR サンプル提供元ゲーム SPC (省略可)
     // 成功時: 空文字列を返す / 失敗時: エラーメッセージを返す
     static std::string upload(SerialPort& serial,
-                              const uint8_t* spcData, size_t spcSize,
+                              const uint8_t* driverSpcData, size_t driverSpcSize,
+                              const uint8_t* gameSpcData = nullptr, size_t gameSpcSize = 0,
                               ProgressFn onProgress = nullptr);
 
 private:

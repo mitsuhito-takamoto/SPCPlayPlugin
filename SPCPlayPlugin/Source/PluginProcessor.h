@@ -102,7 +102,9 @@ public:
     bool isMidiDeviceOpen() const { return midiInput != nullptr; }
 
     // SPC ドライバー初期化 (バックグラウンドスレッドで実行)
-    void startInit(const juce::String& spcFilePath);
+    // gameSpcPath: BRR サンプル提供元ゲーム SPC (省略可)
+    void startInit(const juce::String& driverSpcPath,
+                   const juce::String& gameSpcPath = {});
     bool isInitializing() const { return initThread != nullptr && initThread->isThreadRunning(); }
     float getInitProgress() const { return initProgress.load(); }
     juce::String getInitStatus() const { juce::ScopedLock sl(statusLock); return initStatus; }

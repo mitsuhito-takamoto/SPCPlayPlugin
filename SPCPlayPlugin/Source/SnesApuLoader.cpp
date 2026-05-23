@@ -62,6 +62,55 @@ static void __stdcall cbWrite(int address, int data)
     }
 }
 
+// ---------- BRR サンプル合成 ----------
+// ゲーム SPC のサンプルディレクトリと BRR データをドライバー SPC に上書きする。
+// ドライバーコード ($0200-$08FF) は保持し、BRR 領域 ($3C00+) のみ置き換える。
+static void mergeSamples(std::vector<uint8_t>& driverSpc, const std::vector<uint8_t>& gameSpc)
+{
+    if (driverSpc.size() < 0x10180 || gameSpc.size() < 0x10180) return;
+
+    // DSP DIR レジスター ($5D) からサンプルディレクトリのページアドレスを取得
+    uint8_t dirPage = gameSpc[0x10100 + 0x5D];
+    int dirBase = dirPage * 0x100;
+
+    // サンプルディレクトリ (1ページ = 256 バイト) をコピー
+    for (int i = 0; i < 0x100; i++)
+        driverSpc[0x100 + dirBase + i] = gameSpc[0x100 + dirBase + i];
+
+    // BRR サンプルの開始/終了アドレスをディレクトリから算出
+    int brrStart = 0x10000, brrEnd = 0;
+    for (int entry = 0; entry < 64; entry++)
+    {
+        int eOff = 0x100 + dirBase + entry * 4;
+        if (eOff + 1 >= static_cast<int>(gameSpc.size())) break;
+        int startAddr = gameSpc[eOff] | (gameSpc[eOff + 1] << 8);
+        if (startAddr == 0xFFFF) break;
+        if (startAddr < brrStart) brrStart = startAddr;
+
+        // BRR ブロック (9バイト) を辿って末尾を求める
+        int addr = startAddr;
+        for (int blk = 0; blk < 0x10000 / 9; blk++)
+        {
+            int fOff = 0x100 + addr;
+            if (fOff >= static_cast<int>(gameSpc.size())) break;
+            bool isEnd = (gameSpc[fOff] & 0x01) != 0;
+            addr += 9;
+            if (isEnd) { if (addr > brrEnd) brrEnd = addr; break; }
+        }
+    }
+
+    if (brrStart >= brrEnd) return;
+
+    // BRR データをコピー
+    if (brrEnd > static_cast<int>(driverSpc.size()) - 0x100)
+        driverSpc.resize(0x100 + brrEnd, 0);
+    for (int i = brrStart; i < brrEnd; i++)
+        driverSpc[0x100 + i] = gameSpc[0x100 + i];
+
+    // ドライバー SPC の DSP DIR レジスターを更新
+    driverSpc[0x10100 + 0x5D] = dirPage;
+}
+
 // ---------- DP パッチ ----------
 // TransmitSPCEx のローダーが SPC RAM $0000-$01FF を上書きして SRCN 等を破壊するため、
 // DP[$50-$5F/$70-$7F] を復元するヘルパーを $0200+ のゼロ領域に挿入する。
@@ -108,10 +157,12 @@ static void applyDpPatch(std::vector<uint8_t>& spc)
     spc[0x25] = static_cast<uint8_t>(helperBase & 0xFF);
     spc[0x26] = static_cast<uint8_t>(helperBase >> 8);
 }
+
 // ---------- upload 実装 ----------
 
 std::string SnesApuLoader::upload(SerialPort& serial,
-                                  const uint8_t* spcData, size_t spcSize,
+                                  const uint8_t* driverSpcData, size_t driverSpcSize,
+                                  const uint8_t* gameSpcData, size_t gameSpcSize,
                                   ProgressFn onProgress,
                                   const std::string& dllPath)
 {
@@ -142,9 +193,16 @@ std::string SnesApuLoader::upload(SerialPort& serial,
 
     // 3. SPC データの準備 (snesapu は最低 66048 バイト要求)
     static constexpr size_t SNESAPU_MIN_SIZE = 66048;
-    std::vector<uint8_t> spcBuf(spcData, spcData + spcSize);
+    std::vector<uint8_t> spcBuf(driverSpcData, driverSpcData + driverSpcSize);
     if (spcBuf.size() < SNESAPU_MIN_SIZE)
         spcBuf.resize(SNESAPU_MIN_SIZE, 0);
+
+    // 3b. ゲーム SPC が指定されていれば BRR サンプルを合成する
+    if (gameSpcData != nullptr && gameSpcSize >= 0x10180)
+    {
+        std::vector<uint8_t> gameBuf(gameSpcData, gameSpcData + gameSpcSize);
+        mergeSamples(spcBuf, gameBuf);
+    }
 
     // 4. コールバック経由で SerialPort にアクセスできるようグローバルをセット
     g_serial     = &serial;

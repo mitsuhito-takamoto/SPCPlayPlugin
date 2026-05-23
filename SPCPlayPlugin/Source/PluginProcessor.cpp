@@ -94,7 +94,8 @@ void SPCPlayProcessor::closeMidiDevice()
     }
 }
 
-void SPCPlayProcessor::startInit(const juce::String& spcFilePath)
+void SPCPlayProcessor::startInit(const juce::String& driverSpcPath,
+                                 const juce::String& gameSpcPath)
 {
     if (isInitializing()) return;
 
@@ -104,32 +105,39 @@ void SPCPlayProcessor::startInit(const juce::String& spcFilePath)
         initStatus = "Initializing...";
     }
 
-    // ラムダをスレッドで実行
     struct InitThread : public juce::Thread
     {
         SPCPlayProcessor& proc;
-        juce::String spcPath;
-        InitThread(SPCPlayProcessor& p, const juce::String& path)
-            : Thread("SPCInit"), proc(p), spcPath(path) {}
+        juce::String driverPath;
+        juce::String gamePath;
+        InitThread(SPCPlayProcessor& p, const juce::String& dp, const juce::String& gp)
+            : Thread("SPCInit"), proc(p), driverPath(dp), gamePath(gp) {}
 
         void run() override
         {
-            juce::File f(spcPath);
-            if (!f.existsAsFile())
+            juce::File driverFile(driverPath);
+            if (!driverFile.existsAsFile())
             {
                 juce::ScopedLock sl(proc.statusLock);
-                proc.initStatus = "SPC file not found: " + spcPath;
+                proc.initStatus = "Driver SPC not found: " + driverPath;
                 proc.midiWorker.start(proc.voices.get());
                 return;
             }
 
-            juce::MemoryBlock data;
-            f.loadFileAsData(data);
+            juce::MemoryBlock driverData;
+            driverFile.loadFileAsData(driverData);
+
+            juce::MemoryBlock gameData;
+            bool hasGame = gamePath.isNotEmpty() && juce::File(gamePath).existsAsFile();
+            if (hasGame)
+                juce::File(gamePath).loadFileAsData(gameData);
 
             auto result = SPCLoader::upload(
                 proc.serial,
-                reinterpret_cast<const uint8_t*>(data.getData()),
-                data.getSize(),
+                reinterpret_cast<const uint8_t*>(driverData.getData()),
+                driverData.getSize(),
+                hasGame ? reinterpret_cast<const uint8_t*>(gameData.getData()) : nullptr,
+                hasGame ? gameData.getSize() : 0,
                 [&](float p) { proc.initProgress.store(p); });
 
             {
@@ -141,7 +149,7 @@ void SPCPlayProcessor::startInit(const juce::String& spcFilePath)
     };
 
     midiWorker.stop();
-    initThread = std::make_unique<InitThread>(*this, spcFilePath);
+    initThread = std::make_unique<InitThread>(*this, driverSpcPath, gameSpcPath);
     initThread->startThread();
 }
 

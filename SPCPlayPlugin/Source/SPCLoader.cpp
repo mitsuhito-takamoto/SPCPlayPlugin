@@ -6,14 +6,16 @@
 #include <chrono>
 
 std::string SPCLoader::upload(SerialPort& serial,
-                              const uint8_t* spcData, size_t spcSize,
+                              const uint8_t* driverSpcData, size_t driverSpcSize,
+                              const uint8_t* gameSpcData, size_t gameSpcSize,
                               ProgressFn onProgress)
 {
-    if (spcData == nullptr || spcSize < 0x10100)
+    if (driverSpcData == nullptr || driverSpcSize < 0x10100)
         return "SPC ファイルが小さすぎます";
 
 #ifdef _WIN32
-    return SnesApuLoader::upload(serial, spcData, spcSize, onProgress);
+    return SnesApuLoader::upload(serial, driverSpcData, driverSpcSize,
+                                 gameSpcData, gameSpcSize, onProgress);
 #else
     return "この OS では未対応です (snesapu.dll は Windows x86 専用)";
 #endif

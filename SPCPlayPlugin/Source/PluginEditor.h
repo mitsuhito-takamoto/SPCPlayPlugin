@@ -16,6 +16,7 @@ private:
     void timerCallback() override;
     void refreshPortList();
     void refreshMidiList();
+    void populateVoiceCombo(const juce::String& spcPath);
 
     SPCPlayProcessor& processor;
 
@@ -34,17 +35,25 @@ private:
     juce::Label      labelMidiStatus { {}, "Closed" };
 
     // --- SPC 初期化 ---
-    juce::Label      labelSpc    { {}, "SPC File:" };
+    juce::Label      labelSpc       { {}, "Driver SPC:" };
     juce::TextEditor editSpcPath;
-    juce::TextButton btnBrowse   { "..." };
-    juce::TextButton btnInit     { "Init HW" };
-    juce::Label      labelInit   { {}, "" };
+    juce::TextButton btnBrowse      { "..." };
+    juce::TextButton btnInit        { "Init HW" };
+
+    juce::Label      labelGameSpc   { {}, "Instrument:" };
+    juce::TextEditor editGameSpcPath;
+    juce::TextButton btnBrowseGame  { "..." };
+
+    juce::Label      labelInit      { {}, "" };
     juce::ProgressBar progressBar;
     double           progressVal = 0.0;
 
     // --- パラメータ ---
-    juce::Label  labelSrcn  { {}, "Sample #" };
-    juce::Slider sliderSrcn;
+    juce::Label    labelSrcn  { {}, "Sample #" };
+    juce::ComboBox comboSrcn;
+    struct VoiceEntry { int voice; uint8_t srcn; uint8_t adsr1; uint8_t adsr2; };
+    juce::Array<VoiceEntry> voiceEntries;
+
     juce::Label  labelAdsr1 { {}, "ADSR1 (hex)" };
     juce::Slider sliderAdsr1;
     juce::Label  labelAdsr2 { {}, "ADSR2 (hex)" };

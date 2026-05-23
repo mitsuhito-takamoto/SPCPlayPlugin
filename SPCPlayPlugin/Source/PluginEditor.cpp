@@ -3,7 +3,7 @@
 SPCPlayEditor::SPCPlayEditor(SPCPlayProcessor& p)
     : AudioProcessorEditor(&p), processor(p), progressBar(progressVal)
 {
-    setSize(460, 580);
+    setSize(460, 615);
 
     // --- COM ポート ---
     addAndMakeVisible(labelPort);
@@ -60,15 +60,13 @@ SPCPlayEditor::SPCPlayEditor(SPCPlayProcessor& p)
 
     addAndMakeVisible(editSpcPath);
     editSpcPath.setReadOnly(false);
-    // デフォルトパス: exe から 4 階層上 (SPCPlay リポジトリルート) の spc700/custom_driver.spc
     {
         auto repoRoot = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
-                            .getParentDirectory()  // Standalone/
-                            .getParentDirectory()  // Debug/
-                            .getParentDirectory()  // artefacts/
-                            .getParentDirectory()  // build/
-                            .getParentDirectory(); // SPCPlayPlugin/
-        // SPCPlayPlugin の親 = SPCPlay (リポジトリルート)
+                            .getParentDirectory()
+                            .getParentDirectory()
+                            .getParentDirectory()
+                            .getParentDirectory()
+                            .getParentDirectory();
         auto spcFile = repoRoot.getParentDirectory().getChildFile("spc700/custom_driver.spc");
         editSpcPath.setText(spcFile.getFullPathName());
     }
@@ -76,13 +74,30 @@ SPCPlayEditor::SPCPlayEditor(SPCPlayProcessor& p)
     addAndMakeVisible(btnBrowse);
     btnBrowse.onClick = [this]
     {
-        fileChooser = std::make_unique<juce::FileChooser>("SPC ファイルを選択", juce::File{}, "*.spc");
+        fileChooser = std::make_unique<juce::FileChooser>("Driver SPC を選択", juce::File{}, "*.spc");
         fileChooser->launchAsync(
             juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [this](const juce::FileChooser& fc) {
                 auto result = fc.getResult();
                 if (result.existsAsFile())
                     editSpcPath.setText(result.getFullPathName());
+            });
+    };
+
+    addAndMakeVisible(labelGameSpc);
+    addAndMakeVisible(editGameSpcPath);
+    editGameSpcPath.setReadOnly(false);
+
+    addAndMakeVisible(btnBrowseGame);
+    btnBrowseGame.onClick = [this]
+    {
+        fileChooser = std::make_unique<juce::FileChooser>("Instrument SPC を選択", juce::File{}, "*.spc");
+        fileChooser->launchAsync(
+            juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [this](const juce::FileChooser& fc) {
+                auto result = fc.getResult();
+                if (result.existsAsFile())
+                    editGameSpcPath.setText(result.getFullPathName());
             });
     };
 
@@ -94,7 +109,7 @@ SPCPlayEditor::SPCPlayEditor(SPCPlayProcessor& p)
             labelInit.setText("先にシリアルポートに接続してください", juce::dontSendNotification);
             return;
         }
-        processor.startInit(editSpcPath.getText());
+        processor.startInit(editSpcPath.getText(), editGameSpcPath.getText());
     };
 
     addAndMakeVisible(labelInit);
@@ -104,12 +119,26 @@ SPCPlayEditor::SPCPlayEditor(SPCPlayProcessor& p)
 
     // --- パラメータ ---
     addAndMakeVisible(labelSrcn);
-    addAndMakeVisible(sliderSrcn);
-    sliderSrcn.setRange(0, 31, 1);
-    sliderSrcn.setValue(*processor.paramSrcn);
-    sliderSrcn.setSliderStyle(juce::Slider::LinearHorizontal);
-    sliderSrcn.setTextBoxStyle(juce::Slider::TextBoxRight, false, 40, 20);
-    sliderSrcn.onValueChange = [this] { *processor.paramSrcn = (int)sliderSrcn.getValue(); };
+    addAndMakeVisible(comboSrcn);
+    comboSrcn.onChange = [this]
+    {
+        int idx = comboSrcn.getSelectedItemIndex();
+        if (idx >= 0 && idx < voiceEntries.size())
+        {
+            const auto& e = voiceEntries[idx];
+            *processor.paramSrcn  = e.srcn;
+            *processor.paramAdsr1 = e.adsr1;
+            *processor.paramAdsr2 = e.adsr2;
+            sliderAdsr1.setValue(e.adsr1, juce::dontSendNotification);
+            sliderAdsr2.setValue(e.adsr2, juce::dontSendNotification);
+        }
+    };
+    // ゲーム SPC が変わったらボイスリストを更新
+    editGameSpcPath.onTextChange = [this]
+    {
+        populateVoiceCombo(editGameSpcPath.getText());
+    };
+    populateVoiceCombo({});
 
     addAndMakeVisible(labelAdsr1);
     addAndMakeVisible(sliderAdsr1);
@@ -187,15 +216,25 @@ void SPCPlayEditor::resized()
         area.removeFromTop(5);
     }
 
-    // SPC ファイル行
+    // Driver SPC 行
     {
         auto row = area.removeFromTop(26);
-        labelSpc.setBounds(row.removeFromLeft(70));
+        labelSpc.setBounds(row.removeFromLeft(80));
         btnBrowse.setBounds(row.removeFromRight(30));
         row.removeFromRight(4);
         btnInit.setBounds(row.removeFromRight(65));
         row.removeFromRight(4);
         editSpcPath.setBounds(row);
+        area.removeFromTop(4);
+    }
+
+    // Instrument SPC 行
+    {
+        auto row = area.removeFromTop(26);
+        labelGameSpc.setBounds(row.removeFromLeft(80));
+        btnBrowseGame.setBounds(row.removeFromRight(30));
+        row.removeFromRight(4);
+        editGameSpcPath.setBounds(row);
         area.removeFromTop(4);
     }
 
@@ -212,13 +251,18 @@ void SPCPlayEditor::resized()
     }
 
     // パラメータ行
+    {
+        auto r = area.removeFromTop(26);
+        labelSrcn.setBounds(r.removeFromLeft(90));
+        comboSrcn.setBounds(r);
+        area.removeFromTop(4);
+    }
     auto makeParamRow = [&](juce::Label& lbl, juce::Slider& sl) {
         auto r = area.removeFromTop(26);
         lbl.setBounds(r.removeFromLeft(90));
         sl.setBounds(r);
         area.removeFromTop(4);
     };
-    makeParamRow(labelSrcn,  sliderSrcn);
     makeParamRow(labelAdsr1, sliderAdsr1);
     makeParamRow(labelAdsr2, sliderAdsr2);
 
@@ -271,6 +315,86 @@ void SPCPlayEditor::refreshPortList()
         comboPort.addItem(ports[i], i + 1);
     if (ports.size() > 0)
         comboPort.setSelectedItemIndex(0);
+}
+
+void SPCPlayEditor::populateVoiceCombo(const juce::String& spcPath)
+{
+    voiceEntries.clear();
+    comboSrcn.clear();
+
+    juce::File f(spcPath);
+    if (!f.existsAsFile())
+    {
+        for (int v = 0; v < 8; v++)
+        {
+            voiceEntries.add({ v, 0, 0xFF, 0xE0 });
+            comboSrcn.addItem("V" + juce::String(v) + "  SRCN: $00", v + 1);
+        }
+        comboSrcn.setSelectedItemIndex(0);
+        return;
+    }
+
+    juce::MemoryBlock data;
+    f.loadFileAsData(data);
+    if (data.getSize() < 0x10180) return;
+
+    auto* bytes = reinterpret_cast<const uint8_t*>(data.getData());
+
+    // Phase 1: DSP ボイス割り当て (キャプチャ時点で使用中)
+    bool usedSrcn[256] = {};
+    for (int v = 0; v < 8; v++)
+    {
+        int base = 0x10100 + v * 0x10;
+        uint8_t srcn  = bytes[base + 0x04];
+        uint8_t volL  = bytes[base + 0x00];
+        uint8_t volR  = bytes[base + 0x01];
+        uint8_t adsr1 = bytes[base + 0x05];
+        uint8_t adsr2 = bytes[base + 0x06];
+
+        if (srcn == 0 && volL == 0 && volR == 0) continue;
+
+        usedSrcn[srcn] = true;
+        voiceEntries.add({ v, srcn, adsr1, adsr2 });
+        comboSrcn.addItem("V" + juce::String(v) + "  SRCN: $"
+                          + juce::String::toHexString(srcn).toUpperCase().paddedLeft('0', 2),
+                          voiceEntries.size());
+    }
+
+    // Phase 2: サンプルディレクトリのその他エントリ
+    uint8_t dirPage = bytes[0x10100 + 0x5D];
+    int dirBase = dirPage * 0x100;
+    bool separatorAdded = false;
+
+    for (int i = 0; i < 64; i++)
+    {
+        if (usedSrcn[i]) continue;
+
+        int eOff = 0x100 + dirBase + i * 4;
+        if (eOff + 1 >= static_cast<int>(data.getSize())) break;
+        int startAddr = bytes[eOff] | (bytes[eOff + 1] << 8);
+        if (startAddr < 0x0200 || startAddr > 0xEFFF) continue; // 空エントリはスキップ
+
+        if (!separatorAdded) { comboSrcn.addSeparator(); separatorAdded = true; }
+
+        voiceEntries.add({ -1, static_cast<uint8_t>(i), 0xFF, 0xE0 });
+        comboSrcn.addItem("Other  SRCN: $"
+                          + juce::String::toHexString(i).toUpperCase().paddedLeft('0', 2),
+                          voiceEntries.size());
+    }
+
+    if (voiceEntries.isEmpty())
+    {
+        voiceEntries.add({ 0, 0, 0xFF, 0xE0 });
+        comboSrcn.addItem("V0  SRCN: $00", 1);
+    }
+
+    comboSrcn.setSelectedItemIndex(0);
+    const auto& first = voiceEntries[0];
+    *processor.paramSrcn  = first.srcn;
+    *processor.paramAdsr1 = first.adsr1;
+    *processor.paramAdsr2 = first.adsr2;
+    sliderAdsr1.setValue(first.adsr1, juce::dontSendNotification);
+    sliderAdsr2.setValue(first.adsr2, juce::dontSendNotification);
 }
 
 void SPCPlayEditor::refreshMidiList()
