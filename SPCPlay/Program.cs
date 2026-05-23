@@ -262,31 +262,84 @@ namespace SPCPlay
 
         private static int APURead(int address)
         {
-            int result = 0;
-
-            //Console.Write("[<--] Read $214{0}", address);
-
             Program.serialPort.Write(String.Format("R{0}\n", address));
             while (Program.serialPort.BytesToRead < 4) ;
-
             string readLine = Program.serialPort.ReadLine();
-
-            result = Convert.ToInt32(readLine.Substring(1, 2), 16);
-
-            //Console.WriteLine(" -> 0x{0,0:X2}", result);
-
-            return result;
+            return Convert.ToInt32(readLine.Substring(1, 2), 16);
         }
 
         private static void APUWrite(int address, int data)
         {
-            //Console.WriteLine("[-->] Write 0x{0,0:X2} to $214{1}", data, address);
-
-            Program.serialPort.Write(String.Format("W{0}{1,0:X2}\n", address, data));
+            Program.serialPort.Write(String.Format("W{0}{1:X2}\n", address, data));
         }
 
         private static CallbackPortReadP dRead = new CallbackPortReadP(Program.APURead);
         private static CallbackPortWriteP dWrite = new CallbackPortWriteP(Program.APUWrite);
+
+        // TransmitSPCEx のローダーが SPC RAM $0000-$01FF を上書きして SRCN 等を破壊するため、
+        // DP[$50-$5F/$70-$7F] を復元するヘルパーを $0200+ のゼロ領域に挿入する。
+        static byte[] CreateDpPatchedSpc(byte[] spcData)
+        {
+            byte[] mod = (byte[])spcData.Clone();
+
+            byte origPcLo = mod[0x25];
+            byte origPcHi = mod[0x26];
+            int  origPc   = (origPcHi << 8) | origPcLo;
+
+            var patches = new System.Collections.Generic.List<int[]>();
+            for (int i = 0; i <= 0xFF; i++)
+            {
+                if (!((i >= 0x50 && i <= 0x5F) || (i >= 0x70 && i <= 0x7F))) continue;
+                if (spcData[0x100 + i] != 0)
+                    patches.Add(new int[] { i, spcData[0x100 + i] });
+            }
+
+            int helperSize = 3 * patches.Count + 3;
+
+            // ローダーが $0000-$01FF を上書きするため $0200+ を検索
+            int helperBase = -1;
+            for (int startAddr = 0x0200; startAddr <= 0x8000 - helperSize; startAddr++)
+            {
+                bool allZero = true;
+                for (int j = 0; j < helperSize; j++)
+                {
+                    if (spcData[0x100 + startAddr + j] != 0) { allZero = false; break; }
+                }
+                if (allZero) { helperBase = startAddr; break; }
+            }
+
+            if (helperBase < 0)
+            {
+                int sp = mod[0x2B] & 0xFF;
+                int stackHelper = 0x0100 + sp - helperSize + 1;
+                if (stackHelper >= 0x0100 && stackHelper <= 0x0100 + sp)
+                    helperBase = stackHelper;
+            }
+
+            if (helperBase < 0)
+            {
+                Console.WriteLine("[DP修正] スペース不足でパッチをスキップします (helperSize=" + helperSize + ")");
+                return mod;
+            }
+
+            int h = 0x100 + helperBase;
+            foreach (var p in patches)
+            {
+                mod[h++] = 0x8F;           // MOV dp, #imm
+                mod[h++] = (byte)p[1];
+                mod[h++] = (byte)p[0];
+            }
+            mod[h++] = 0x5F; mod[h++] = origPcLo; mod[h++] = origPcHi; // JMP !origPC
+
+            mod[0x25] = (byte)(helperBase & 0xFF);
+            mod[0x26] = (byte)(helperBase >> 8);
+
+            Console.WriteLine(string.Format(
+                "[DP修正] helper=${0:X4}-${1:X4}  {2}個のSRCN/ボイスパラメーターをパッチ  JMP ${3:X4}",
+                helperBase, helperBase + helperSize - 1, patches.Count, origPc));
+
+            return mod;
+        }
 
         static void Main(string[] args)
         {
@@ -352,127 +405,65 @@ namespace SPCPlay
             Program.serialPort.Open();
             Console.WriteLine("Serial port opened.");
 
-            // Send reset command
+            // SHVC-SOUND リセット送信
             Program.serialPort.Write("I\n");
-            //Thread.Sleep(50);
-            Thread.Sleep(500);
+            Thread.Sleep(800);
             Console.WriteLine("Reset command sent to SPC700.");
 
-            // リセット後の確認: $2140 と $2141 が設定されているか
-            int result2140 = APURead(0); // $2140
-            int result2141 = APURead(1); // $2141
-            if (result2140 == 0xAA && result2141 == 0xBB)
+            // $AA/$BB 待ち (最大 3 秒)
+            for (int retry = 0; retry <= 5; retry++)
             {
-                Console.WriteLine("SPC700 initialization complete: $2140=0xAA, $2141=0xBB");
-            }
-            else
-            {
-                // 何度かリトライを試みる
-                for (int retry = 0; retry < 5; retry++)
+                int r0 = APURead(0);
+                int r1 = APURead(1);
+                if (r0 == 0xAA && r1 == 0xBB)
                 {
-                    Console.WriteLine("Retrying SPC700 initialization...");
-                    Thread.Sleep(500); // 500ms待ってリトライ
-                    result2140 = APURead(0); // $2140
-                    result2141 = APURead(1); // $2141
-                    if (result2140 == 0xAA && result2141 == 0xBB)
-                    {
-                        Console.WriteLine("SPC700 initialization complete after retry.");
-                        break;
-                    }
-                    else if (retry == 4)
-                    {
-                        Console.WriteLine("SPC700 initialization failed after retries.");
-                        return; // すべてのリトライが失敗した場合
-                    }
+                    Console.WriteLine("SPC700 ready ($AA/$BB confirmed).");
+                    break;
                 }
+                if (retry == 5)
+                {
+                    Console.WriteLine(string.Format("SPC700 boot failed: DOUT0=${0:X2} DOUT1=${1:X2}", r0, r1));
+                    return;
+                }
+                Console.WriteLine("Waiting for SPC700...");
+                Thread.Sleep(500);
             }
 
             var table = new TRANSMITSPCEXCALLBACK();
             table.cbSize = (uint)Marshal.SizeOf(table);
-            table.transmitType = 0x03; // TRANSMIT_TYPE_CALLBACK
+            table.transmitType = 0x03;
             table.bScript700 = 0;
             table.pCallbackRead = Program.dRead;
             table.pCallbackWrite = Program.dWrite;
 
-            // Send data to SHVC-SOUND
-            Console.WriteLine("Loading SPC file into SPC700...");
-            Program.LoadSPCFile(spcData);
-            Console.WriteLine("SPC file loaded successfully.");
+            // DP 修正パッチを適用してから snesapu にロード
+            // (snesapu.dll のブートストラップが DP $0000-$00FF を上書きする問題を回避)
+            byte[] patchedSpc = CreateDpPatchedSpc(spcData);
+            Console.WriteLine("Loading SPC file...");
+            Program.LoadSPCFile(patchedSpc);
 
-            Thread.Sleep(500);
-
-            IntPtr pRAM, pXRAM, pOutPort, pT64Cnt, pDSP, pVoice, pVMMaxL, pVMMaxR;
-
-            GetAPUData(out pRAM, out pXRAM, out pOutPort, out pT64Cnt, out pDSP, out pVoice, out pVMMaxL, out pVMMaxR);
-
-            Console.WriteLine("pRAM Address: " + pRAM.ToString("X"));
-            Console.WriteLine("pXRAM Address: " + pXRAM.ToString("X"));
-            Console.WriteLine("pOutPort Address: " + pOutPort.ToString("X"));
-            Console.WriteLine("pT64Cnt Address: " + pT64Cnt.ToString("X"));
-            Console.WriteLine("pDSP Address: " + pDSP.ToString("X"));
-            Console.WriteLine("pVoice Address: " + pVoice.ToString("X"));
-            Console.WriteLine("pVMMaxL Address: " + pVMMaxL.ToString("X"));
-            Console.WriteLine("pVMMaxR Address: " + pVMMaxR.ToString("X"));
-
-            for (int i = 0; i < 16; i++)
+            // 転送前の DSP/SRCN 状態を確認 (ベリファイ用)
             {
-                short value = Marshal.ReadInt16(pVoice, i * sizeof(short));
-                Console.WriteLine("sBuf[" + i + "]: " + value);
+                IntPtr pRAM, pXRAM, pOutPort, pT64Cnt, pDSP, pVoice, pVMMaxL, pVMMaxR;
+                GetAPUData(out pRAM, out pXRAM, out pOutPort, out pT64Cnt, out pDSP, out pVoice, out pVMMaxL, out pVMMaxR);
+
+                DSPReg dspReg = Marshal.PtrToStructure<DSPReg>(pDSP);
+                Console.WriteLine(string.Format("[確認] DIR=${0:X2}", dspReg.dir));
+                Console.Write("[確認] SRCN:");
+                for (int i = 0; i < 8; i++)
+                {
+                    IntPtr vp = new IntPtr(pDSP.ToInt64() + Marshal.SizeOf(typeof(DSPVoice)) * i);
+                    DSPVoice v = Marshal.PtrToStructure<DSPVoice>(vp);
+                    Console.Write(string.Format(" V{0}={1:X2}", i, v.srcn));
+                }
+                Console.WriteLine();
             }
 
-            for (int i = 0; i < 8; i++)
-            {
-                short value = Marshal.ReadInt16(pVoice, 16 * sizeof(short) + i * sizeof(short));
-                Console.WriteLine("sBufP[" + i + "]: " + value);
-            }
-
-            byte[] buffer = new byte[64]; // 適切なサイズを指定
-            Marshal.Copy(pVoice, buffer, 0, buffer.Length);
-
-            // メモリ内容を16進数で出力
-            for (int i = 0; i < buffer.Length; i++)
-            {
-                Console.Write(buffer[i].ToString("X2") + " ");
-                if ((i + 1) % 16 == 0) Console.WriteLine();
-            }
-
-            // 各 Voice 構造体のアドレスを確認
-            for (int i = 0; i < 8; i++)
-            {
-                IntPtr voicePtr = new IntPtr(pVoice.ToInt64() + Marshal.SizeOf(typeof(Voice)) * i);
-                Console.WriteLine("Voice " + i + " Address: " + voicePtr.ToString("X"));
-            }
-
-            DSPReg dspReg = Marshal.PtrToStructure<DSPReg>(pDSP);
-
-            for (int i = 0; i < 8; i++)
-            {
-                IntPtr voicePtr = new IntPtr(pDSP.ToInt64() + Marshal.SizeOf(typeof(DSPVoice)) * i);
-                DSPVoice voice = Marshal.PtrToStructure<DSPVoice>(voicePtr);
-
-                // 各 Voice の情報を表示
-                Console.WriteLine($"Voice {i}:");
-                Console.WriteLine($"  Volume Left: {voice.volL}");
-                Console.WriteLine($"  Volume Right: {voice.volR}");
-                Console.WriteLine($"  Pitch: {voice.pitch}");
-                Console.WriteLine($"  Sound Source (srcn): {voice.srcn}");
-            }
-
-            Voice[] voices = new Voice[8]; // DSPVoice の場合、8つの Voice
-            for (int i = 0; i < voices.Length; i++)
-            {
-                // 各 Voice に対するポインタを取得して構造体に変換
-                IntPtr voicePtr = new IntPtr(pVoice.ToInt64() + Marshal.SizeOf(typeof(Voice)) * i);
-                voices[i] = Marshal.PtrToStructure<Voice>(voicePtr);
-
-                Console.WriteLine("voices" + i + " sBuf: " + string.Join(", ", voices[i].sBuf));
-                Console.WriteLine("voices" + i + " sBufP: " + string.Join(", ", voices[i].sBufP));
-            }
-
-            Console.WriteLine("Transmitting SPC data to SPC700..." + DateTime.Now);
-            //Program.TransmitSPCEx(ref table);
+            Console.WriteLine("Transmitting SPC to hardware...");
             uint result = Program.TransmitSPCEx(ref table);
-            Console.WriteLine("Data transmission completed. result is " + result + " " + DateTime.Now);
+            Console.WriteLine(string.Format("TransmitSPCEx result: 0x{0:X8}", result));
+            if (result != 0)
+                Console.WriteLine("[警告] TransmitSPCEx が非ゼロを返しました。");
 
             Console.WriteLine("Enjoy!");
         }

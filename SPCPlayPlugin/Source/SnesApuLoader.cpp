@@ -62,6 +62,52 @@ static void __stdcall cbWrite(int address, int data)
     }
 }
 
+// ---------- DP パッチ ----------
+// TransmitSPCEx のローダーが SPC RAM $0000-$01FF を上書きして SRCN 等を破壊するため、
+// DP[$50-$5F/$70-$7F] を復元するヘルパーを $0200+ のゼロ領域に挿入する。
+static void applyDpPatch(std::vector<uint8_t>& spc)
+{
+    if (spc.size() < 0x10100) return;
+
+    uint8_t origPcLo = spc[0x25];
+    uint8_t origPcHi = spc[0x26];
+
+    // SRCN/ボイスパラメーター範囲 ($50-$5F, $70-$7F) の非ゼロ DP バイトを収集
+    std::vector<std::pair<uint8_t,uint8_t>> patches; // {dp addr, value}
+    for (int i = 0; i <= 0xFF; i++)
+    {
+        if (!((i >= 0x50 && i <= 0x5F) || (i >= 0x70 && i <= 0x7F))) continue;
+        uint8_t val = spc[0x100 + i];
+        if (val != 0)
+            patches.push_back({static_cast<uint8_t>(i), val});
+    }
+
+    int helperSize = static_cast<int>(patches.size()) * 3 + 3;
+
+    // ローダーが $0000-$01FF を上書きするため $0200+ を検索
+    int helperBase = -1;
+    for (int addr = 0x0200; addr <= 0x8000 - helperSize; addr++)
+    {
+        bool allZero = true;
+        for (int j = 0; j < helperSize; j++)
+            if (spc[0x100 + addr + j] != 0) { allZero = false; break; }
+        if (allZero) { helperBase = addr; break; }
+    }
+
+    if (helperBase < 0) return; // 空きなし: パッチなしで続行
+
+    int h = 0x100 + helperBase;
+    for (auto& p : patches)
+    {
+        spc[h++] = 0x8F;   // MOV dp, #imm
+        spc[h++] = p.second;
+        spc[h++] = p.first;
+    }
+    spc[h++] = 0x5F; spc[h++] = origPcLo; spc[h++] = origPcHi; // JMP !origPC
+
+    spc[0x25] = static_cast<uint8_t>(helperBase & 0xFF);
+    spc[0x26] = static_cast<uint8_t>(helperBase >> 8);
+}
 // ---------- upload 実装 ----------
 
 std::string SnesApuLoader::upload(SerialPort& serial,
@@ -106,7 +152,8 @@ std::string SnesApuLoader::upload(SerialPort& serial,
     g_writeCnt   = 0;
     g_onProgress = onProgress;
 
-    // 5. DLL に SPC ファイルを読み込ませる
+    // 5. DLL に SPC ファイルを読み込ませる（DP パッチ適用後）
+    applyDpPatch(spcBuf);
     fnLoadSPC(spcBuf.data());
     if (onProgress) onProgress(0.02f);
 
