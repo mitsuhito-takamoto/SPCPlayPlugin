@@ -1,6 +1,7 @@
 #include "VoiceManager.h"
 #include <sstream>
 #include <iomanip>
+#include <cmath>
 
 VoiceManager::VoiceManager(SerialPort& serial, LogFn logger)
     : serial(serial), logger(std::move(logger))
@@ -31,6 +32,10 @@ void VoiceManager::sendNoteOn(int note, int velocity)
 
     // SPC700 が DOUT0 = CMD_NOTE_ON でACKするまで待ち、$00 でクリア
     serial.waitAck(CMD_NOTE_ON);
+
+    // ピッチベンドまたはモジュレーション LFO が有効なら即時適用
+    if (curBend != 0 || curMod > 0)
+        sendSetPitch(voice, computePitch(note));
 }
 
 void VoiceManager::sendNoteOff(int note)
@@ -99,4 +104,69 @@ int VoiceManager::findVoice(int note) const
 void VoiceManager::releaseVoice(int v)
 {
     voiceNote[v] = -1;
+}
+
+uint16_t VoiceManager::pitchForNote(int note)
+{
+    note = (std::max)(0, (std::min)(127, note));
+    float p = 0x1000 * std::pow(2.0f, (note - 60) / 12.0f);
+    return static_cast<uint16_t>(std::round(p));
+}
+
+uint16_t VoiceManager::computePitch(int note) const
+{
+    float base = static_cast<float>(pitchForNote(note));
+
+    // ピッチベンド: ±2 半音
+    float bendSemitones = (curBend / 8192.0f) * 2.0f;
+
+    // モジュレーション LFO: CC1=127 で ±1 半音
+    float lfoVal = std::sin(lfoPhase * 2.0f * 3.14159265f / LFO_STEPS);
+    float modSemitones = lfoVal * (curMod / 127.0f) * 1.0f;
+
+    float result = base * std::pow(2.0f, (bendSemitones + modSemitones) / 12.0f);
+    uint16_t pitch = static_cast<uint16_t>(std::round(result));
+    if (pitch > 0x3FFF) pitch = 0x3FFF;  // 14-bit 上限
+    return pitch;
+}
+
+void VoiceManager::sendSetPitch(int voice, uint16_t pitch)
+{
+    serial.aputWrite(3, static_cast<uint8_t>(voice & 0x07));
+    serial.aputWrite(2, static_cast<uint8_t>(pitch >> 8));
+    serial.aputWrite(1, static_cast<uint8_t>(pitch & 0xFF));
+    serial.aputWrite(0, CMD_SET_PITCH);
+    serial.waitAck(CMD_SET_PITCH);
+}
+
+void VoiceManager::sendPitchBend(int pitchWheelValue)
+{
+    curBend = pitchWheelValue;
+    for (int v = 0; v < 8; v++)
+        if (voiceNote[v] >= 0)
+            sendSetPitch(v, computePitch(voiceNote[v]));
+}
+
+void VoiceManager::sendModulation(int ccValue)
+{
+    curMod = ccValue;
+    if (ccValue == 0)
+    {
+        for (int v = 0; v < 8; v++)
+            if (voiceNote[v] >= 0)
+                sendSetPitch(v, computePitch(voiceNote[v]));
+    }
+}
+
+void VoiceManager::tickLfo()
+{
+    lfoPhase = (lfoPhase + 1) % LFO_STEPS;
+
+    // ピッチベンドは sendPitchBend が即時適用するため tickLfo は関与しない。
+    // LFO (ビブラート) が必要なのは curMod > 0 のときのみ。
+    if (curMod == 0) return;
+
+    for (int v = 0; v < 8; v++)
+        if (voiceNote[v] >= 0)
+            sendSetPitch(v, computePitch(voiceNote[v]));
 }

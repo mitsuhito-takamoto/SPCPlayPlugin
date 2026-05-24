@@ -37,7 +37,7 @@ private:
     {
         while (!threadShouldExit())
         {
-            queue.wait(-1);
+            queue.wait(20);  // 20ms タイムアウト → LFO ティック間隔
             juce::Array<juce::MidiMessage> msgs;
             {
                 juce::ScopedLock sl(lock);
@@ -52,7 +52,12 @@ private:
                     voices->sendNoteOff(m.getNoteNumber());
                 else if (m.isAllNotesOff() || m.isAllSoundOff())
                     voices->allNotesOff();
+                else if (m.isPitchWheel())
+                    voices->sendPitchBend(m.getPitchWheelValue() - 8192);
+                else if (m.isController() && m.getControllerNumber() == 1)
+                    voices->sendModulation(m.getControllerValue());
             }
+            if (voices) voices->tickLfo();
         }
     }
 

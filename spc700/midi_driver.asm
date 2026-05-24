@@ -169,8 +169,9 @@
 ;
 ;   DEFAULT_SRCN ($00) : サンプル番号 0 = Flower Garden のメイン音色
 ; ============================================================
-.define CMD_NOTE_ON  $01
-.define CMD_NOTE_OFF $02
+.define CMD_NOTE_ON   $01
+.define CMD_NOTE_OFF  $02
+.define CMD_SET_PITCH $03  ; PORT3=voice, PORT1=pitch_lo, PORT2=pitch_hi → 発音中のピッチだけ変更
 .define READY_SIGNAL $CC
 .define DIR_PAGE     $3C
 .define ADSR1_VAL    $FF   ; AR=15(瞬時アタック), DR=7(最速ディケイ)
@@ -277,6 +278,10 @@ main_loop:
     CMP A, #CMD_NOTE_OFF
     BEQ do_note_off
 
+    ; [C] if (cmd == CMD_SET_PITCH) ...
+    CMP A, #CMD_SET_PITCH
+    BEQ do_set_pitch
+
     BRA main_loop         ; 未知コマンドは無視してループへ
 
 do_note_on:
@@ -285,6 +290,10 @@ do_note_on:
 
 do_note_off:
     CALL !note_off
+    BRA cmd_ack
+
+do_set_pitch:
+    CALL !set_pitch
 
 cmd_ack:
     ; コマンド実行完了後、コマンド値を DOUT にエコーして PC に通知。
@@ -582,6 +591,50 @@ note_off:
     CALL !get_voice_bit
     MOV DSPADDR, #DSP_KOF
     MOV DSPDATA, A
+    RET
+
+; ============================================================
+; set_pitch: ピッチ変更処理 (発音中のボイスの音程だけを変える)
+;
+; 【処理の意図】
+;   ピッチベンドや LFO ビブラートで音程を変化させる際に使う。
+;   KON/KOF を触らないので発音を止めずにピッチだけ更新できる。
+;
+; 入力 (ZP 変数):
+;   ZP_VOICE  = ボイス番号 (0-7)
+;   ZP_NOTE   = pitch_lo (PORT1 の値)
+;   ZP_VEL    = pitch_hi (PORT2 の値)
+;
+; [C 相当]
+;   void set_pitch() {
+;     int vbase = voice * 16;
+;     DSP[vbase + VPITCHL] = pitch_lo;
+;     DSP[vbase + VPITCHH] = pitch_hi;
+;   }
+; ============================================================
+set_pitch:
+    ; --- ボイスベースアドレス計算: vbase = voice * 16 ---
+    MOV A, ZP_VOICE
+    ASL A
+    ASL A
+    ASL A
+    ASL A              ; A = voice * 16
+    MOV ZP_VBASE, A
+
+    ; --- PITCH Lo ---
+    MOV A, ZP_VBASE
+    CLRC
+    ADC A, #DSP_VPITCHL     ; A = vbase + $02
+    MOV DSPADDR, A
+    MOV DSPDATA, ZP_NOTE    ; pitch_lo (PORT1 から)
+
+    ; --- PITCH Hi ---
+    MOV A, ZP_VBASE
+    CLRC
+    ADC A, #DSP_VPITCHH     ; A = vbase + $03
+    MOV DSPADDR, A
+    MOV DSPDATA, ZP_VEL     ; pitch_hi (PORT2 から)
+
     RET
 
 ; ============================================================
