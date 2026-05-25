@@ -28,6 +28,7 @@ target_sources(SPCPlayPlugin
         Source/SerialPort.cpp
         Source/VoiceManager.cpp
         Source/SPCLoader.cpp
+        Source/Spc700Loader.cpp
         Source/SnesApuLoader.cpp
 )
 

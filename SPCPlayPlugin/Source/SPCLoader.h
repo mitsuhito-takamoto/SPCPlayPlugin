@@ -5,7 +5,7 @@
 #include <string>
 
 // SPC700 IPL ROM プロトコルで SPC ファイルを SHVC-SOUND に転送するクラス
-// 参考: SNES S-SMP Bootstrap Protocol
+// 参考: SNES S-SMP Bootstrap Protocol (Windows / macOS 共通実装)
 class SPCLoader
 {
 public:
@@ -19,7 +19,7 @@ public:
                               const uint8_t* gameSpcData = nullptr, size_t gameSpcSize = 0,
                               ProgressFn onProgress = nullptr);
 
-private:
+    // portIdx の値が expected になるまで待つ。成功=true、タイムアウト=false
     static bool waitForPort(SerialPort& serial, int portIdx,
                             uint8_t expected, int timeoutMs);
 };
