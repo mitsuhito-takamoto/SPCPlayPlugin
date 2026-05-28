@@ -46,160 +46,297 @@ static void mergeSamples(std::vector<uint8_t>& driverSpc, const std::vector<uint
     driverSpc[0x10100 + 0x5D] = dirPage;
 }
 
-// ========== DSP レジスター初期化パッチ ==========
-// snesapu.dll TransmitSPCEx は DSP レジスターをハードウェアに書き込むが、
-// IPL ROM ローダーはその処理を行わない。
-// そのため、DSP を初期化するインライン SPC700 コードを $0200+ の空き領域に注入し、
-// 元の PC の前に実行させる。
-//
-// SPC700 命令 (インライン MOV 方式):
-//   MOV $F2, #reg → 8F reg F2  (DSP アドレスレジスター $00F2 へ書き込み)
-//   MOV $F3, #val → 8F val F3  (DSP データレジスター   $00F3 へ書き込み)
-//   JMP !abs16    → 5F lo  hi
-//
-// 先に 20 レジスター版 (123B) を試み、空き不足なら 4 レジスター版 (27B) で代替する。
-static void applyDspPatch(std::vector<uint8_t>& spc)
-{
-    if (spc.size() < 0x10180) return;
+// ========== ポート待機ユーティリティ ==========
 
-    const uint8_t* dsp   = spc.data() + 0x10100;
-    const uint8_t pcLo   = spc[0x25];
-    const uint8_t pcHi   = spc[0x26];
-
-    // 全ボイス書き込み可能レジスター + グローバルレジスター
-    // ENVX($X7)/OUTX($X8)/KON($4C)/KOF($5C)/ENDX($7C) は除外
-    // snesapu.dll は全 128 レジスターをスナップショットから復元するため、
-    // ボイス別 VOLL/VOLR/ADSR も含め可能な限り再現する。
-    static const uint8_t kFull[] = {
-        // Voice 0-7: VOLL($X0), VOLR($X1), SRCN($X4), ADSR1($X5), ADSR2($X6)
-        0x00,0x01,0x04,0x05,0x06,
-        0x10,0x11,0x14,0x15,0x16,
-        0x20,0x21,0x24,0x25,0x26,
-        0x30,0x31,0x34,0x35,0x36,
-        0x40,0x41,0x44,0x45,0x46,
-        0x50,0x51,0x54,0x55,0x56,
-        0x60,0x61,0x64,0x65,0x66,
-        0x70,0x71,0x74,0x75,0x76,
-        // Global: MVOLL/R, EVOLL/R, FLG
-        0x0C,0x1C,0x2C,0x3C,0x6C,
-        // Global: EFB, PMON, NON, EON, DIR, ESA, EDL
-        0x0D,0x2D,0x3D,0x4D,0x5D,0x6D,0x7D,
-    };
-    // 最低限フォールバック (空き不足時)
-    static const uint8_t kMinimal[] = {
-        0x0C,0x1C,   // MVOLL, MVOLR
-        0x6C,        // FLG  (soft reset + mute クリア必須)
-        0x5D,        // DIR  (サンプルディレクトリ — 最重要)
-    };
-
-    auto tryInject = [&](const uint8_t* regs, int n) -> bool
-    {
-        const int sz = n * 6 + 3; // レジスターごと 6B + JMP 3B
-        for (int a = 0x0200; a <= 0xFFFF - sz; a++)
-        {
-            bool ok = true;
-            for (int j = 0; j < sz && ok; j++)
-                if (spc[0x100 + a + j]) ok = false;
-            if (!ok) continue;
-
-            int h = 0x100 + a;
-            for (int i = 0; i < n; i++)
-            {
-                uint8_t r = regs[i];
-                uint8_t v = dsp[r];
-                if (r == 0x6C) v &= ~0xC0u; // FLG: soft reset (bit7) + mute (bit6) 強制クリア
-                spc[h++] = 0x8F; spc[h++] = r; spc[h++] = 0xF2; // MOV $F2, #r
-                spc[h++] = 0x8F; spc[h++] = v; spc[h++] = 0xF3; // MOV $F3, #v
-            }
-            spc[h++] = 0x5F; spc[h++] = pcLo; spc[h++] = pcHi; // JMP !origPC
-
-            spc[0x25] = static_cast<uint8_t>(a & 0xFF);
-            spc[0x26] = static_cast<uint8_t>(a >> 8);
-            return true;
-        }
-        return false;
-    };
-
-    if (!tryInject(kFull,    static_cast<int>(sizeof(kFull))))
-         tryInject(kMinimal, static_cast<int>(sizeof(kMinimal)));
-}
-
-// ========== 内部ユーティリティ ==========
-
-static bool waitForPort(SerialPort& serial, int portIdx, uint8_t expected, int timeoutMs)
+// エコー検証用ポーリング: スリープなし (各 aputRead が ~0.7ms かかるためスリープ不要)
+static bool waitEcho(SerialPort& serial, uint8_t expected, int timeoutMs)
 {
     auto start = std::chrono::steady_clock::now();
     while (true)
     {
-        if (serial.aputRead(portIdx) == expected) return true;
+        if (serial.aputRead(0) == expected) return true;
         auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - start).count();
         if (elapsed >= timeoutMs) return false;
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
 }
 
-// ========== SPC700 IPL ROM 転送プロトコル ==========
-// SNES S-SMP Bootstrap Protocol を直接実装する。
+// ========== LocalTransmitSPC プロトコル ==========
+// SNESAPU.dll の LocalTransmitSPC と同じ 2 ステージ方式で SPC データを転送する。
 //
-// プロトコル概要 (SNES S-SMP Bootstrap):
-//   1. DIN1/2=開始アドレス, DIN3=先頭バイト, DIN0=$CC → OUTS0=$CC を待つ
-//   2. 以降のバイトを 1..255 のカウンター (0 をスキップ) と共に送信し
-//      各バイトで DIN3=データ, DIN0=カウンター → OUTS0=カウンター を待つ
-//   3. 全バイト送信後: DIN1/2=PC, DIN3=0, DIN0=0 → SPC700 が PC へジャンプ
-static std::string transmitSpc700(SerialPort& serial,
-                                   const std::vector<uint8_t>& spc,
-                                   Spc700Loader::ProgressFn onProgress)
+// Stage 1: IPL ROM で memloader を SPC RAM $0006 へアップロードし実行
+// Stage 2: memloader/bootcode 経由で以下を 3 バイトチャンク + エコー検証で転送
+//   a) DSP レジスター $00-$7F
+//   b) SPC RAM $0100-$FFFF
+//   c) SPC RAM $00-$EF (bootcode が担当)
+//
+// 最後に bootcode が CPU レジスター・スタックを復元して元の PC へ RETI で復帰。
+static std::string transmitLocalSPC(SerialPort& serial,
+                                     std::vector<uint8_t>& spc,
+                                     Spc700Loader::ProgressFn onProgress)
 {
-    if (spc.size() < 0x10100) return "SPC データが不足しています";
+    if (spc.size() < 0x10180) return "SPC データが不足しています";
 
-    const uint8_t* ram = spc.data() + 0x100;
-    const uint16_t pc  = static_cast<uint16_t>(spc[0x25]) |
-                         static_cast<uint16_t>(static_cast<uint16_t>(spc[0x26]) << 8);
+    // ---- SPC ファイルヘッダーから CPU レジスターを取得 ----
+    const uint8_t spc_pcl = spc[0x25];
+    const uint8_t spc_pch = spc[0x26];
+    const uint8_t spc_a   = spc[0x27];
+    const uint8_t spc_x   = spc[0x28];
+    const uint8_t spc_y   = spc[0x29];
+    const uint8_t spc_psw = spc[0x2A];
+    const uint8_t spc_sp  = spc[0x2B];
 
-    // 転送範囲: 先頭/末尾のゼロをスキップ (中間のゼロは含む)
-    uint32_t xferStart = 0x0000;
-    uint32_t xferEnd   = 0xFFFF;
-    while (xferEnd   > 0       && ram[xferEnd]   == 0) --xferEnd;
-    while (xferStart < xferEnd && ram[xferStart] == 0) ++xferStart;
-    if (xferStart >= xferEnd) return "SPC RAM が空です";
+    uint8_t* const ram = spc.data() + 0x100;   // SPC RAM $0000-$FFFF
+    uint8_t* const dsp = spc.data() + 0x10100; // DSP レジスター $00-$7F (128 バイト)
 
-    // 転送開始: アドレス + 先頭バイト + $CC トリガー
-    serial.aputWrite(1, static_cast<uint8_t>(xferStart & 0xFF));
-    serial.aputWrite(2, static_cast<uint8_t>(xferStart >> 8));
-    serial.aputWrite(3, ram[xferStart]);
-    serial.aputWrite(0, 0xCC);
+    // ---- memloader バイトコード (SNESAPU.cpp LocalTransmitSPC と同一) ----
+    // SPC700 が $0006 から実行:
+    //   タイマー設定 → DSP ループ (3バイト/回) → RAM $0100-$FFFF ループ → JMP bootcode
+    uint8_t memloader[] = {
+        0x8f, 0x00, 0xfa,                          // [1]  Timer0 値 (後でパッチ)
+        0x8f, 0x00, 0xfb,                          // [4]  Timer1 値 (後でパッチ)
+        0x8f, 0x00, 0xfc,                          // [7]  Timer2 値 (後でパッチ)
+        0xe4, 0xfd, 0xe4, 0xfe, 0xe4, 0xff,        // タイマーカウンタークリア
+        0xcd, 0x00, 0x8d, 0x00,                    // MOV X,#0; MOV Y,#0
+        // LDSP_A: DSP ループ (Y = DSP レジスター番号)
+        0xd8, 0xf4, 0x3d, 0x3e, 0xf4, 0xd0, 0xfc, // エコー待ち (X を DOUT0 に書いて DIN0==X を待つ)
+        0xcb, 0xf2, 0xfa, 0xf5, 0xf3, 0xfc,        // DSP[Y]   = DIN1; Y++
+        0xcb, 0xf2, 0xfa, 0xf6, 0xf3, 0xfc,        // DSP[Y]   = DIN2; Y++
+        0x30, 0x08,                                // BMI EXIT (Y >= $80 で終了)
+        0xcb, 0xf2, 0xfa, 0xf7, 0xf3, 0xfc,        // DSP[Y]   = DIN3; Y++
+        0x2f, 0xe3,                                // BRA LDSP_A
+        // RAM ローダー $0100-$FFFF (dp+4:5 = 書き込みポインター)
+        0xab, 0x05, 0x8d, 0x00,                    // INC dp+5 ($0000→$0100); MOV Y,#0
+        // LRAM_A:
+        0xd8, 0xf4, 0x3d, 0x3e, 0xf4, 0xd0, 0xfc, // エコー待ち
+        0xe4, 0xf5, 0xd7, 0x04, 0x3a, 0x04,        // *ptr++ = DIN1
+        0xe4, 0xf6, 0xd7, 0x04, 0x3a, 0x04,        // *ptr++ = DIN2
+        0xe4, 0xf7, 0xd7, 0x04, 0x3a, 0x04,        // *ptr++ = DIN3
+        0xd0, 0xe5,                                // BNE LRAM_A (ptr の高バイトが 0 になるまで)
+        // EXIT: bootcode へジャンプ
+        0x8d, 0x00,                                // MOV Y,#0
+        0x5f, 0x00, 0x00                           // JMP [82,83] bootcode アドレス (後でパッチ)
+    };
+    static_assert(sizeof(memloader) == 84, "memloader size check");
 
-    if (!waitForPort(serial, 0, 0xCC, 5000))
-        return "SPC700 $CC エコー待ちタイムアウト";
+    // ---- bootcode バイトコード (SNESAPU.cpp LocalTransmitSPC と同一) ----
+    // SPC RAM の空き領域に埋め込む。
+    // $00-$EF の RAM を受信し、CPU レジスターを復元して元の PC へ RETI。
+    //
+    // オフセット 31 (=BOOT_OFFSET) 以降の各 #imm 位置を後でパッチする:
+    //   +0x01=32: SPC_CONTROL  +0x04=35: PORT0  +0x09=40: PORT1
+    //   +0x0E=45: PORT2  +0x13=50: PORT3  +0x1B=58: DSP_FLG
+    //   +0x21=64: DSP_KON  +0x24=67: DSP_REGADD  +0x27=70: SP
+    //   +0x2A=73: A  +0x2C=75: Y  +0x2E=77: X
+    uint8_t bootcode[] = {
+        // RAM $00-$EF ローダー (Y = 書き込みアドレス)
+        0xd8, 0xf4, 0x3d, 0x3e, 0xf4, 0xd0, 0xfc, // 0-6:  LRAM_A エコー待ち
+        0xe4, 0xf5, 0xd6, 0x00, 0x00, 0xfc,        // 7-12: [Y]=DIN1; Y++
+        0xe4, 0xf6, 0xd6, 0x00, 0x00, 0xfc,        // 13-18:[Y]=DIN2; Y++
+        0xe4, 0xf7, 0xd6, 0x00, 0x00, 0xfc,        // 19-24:[Y]=DIN3; Y++
+        0xad, 0xf0, 0xd0, 0xe3,                    // 25-28:CMP Y,#$F0; BNE LRAM_A
+        0xd8, 0xf4,                                // 29-30:MOV $F4,X (完了エコー) ←BOOT_OFFSET=31
+        // レジスター復元 (各 #imm をパッチ)
+        0x8f, 0x00, 0xf1,                          // 31-33: MOV $F1,#SPC_CONTROL (+01=32)
+        0x78, 0x00, 0xf4, 0xd0, 0xfb,              // 34-38: CMP $F4,#PORT0; BNE (+04=35)
+        0x78, 0x00, 0xf5, 0xd0, 0xfb,              // 39-43: CMP $F5,#PORT1; BNE (+09=40)
+        0x78, 0x00, 0xf6, 0xd0, 0xfb,              // 44-48: CMP $F6,#PORT2; BNE (+0E=45)
+        0x78, 0x00, 0xf7, 0xd0, 0xfb,              // 49-53: CMP $F7,#PORT3; BNE (+13=50)
+        0x8f, 0x6c, 0xf2, 0x8f, 0x00, 0xf3,        // 54-59: MOV $F2,#$6C; MOV $F3,#FLG (+1B=58)
+        0x8f, 0x4c, 0xf2, 0x8f, 0x00, 0xf3,        // 60-65: MOV $F2,#$4C; MOV $F3,#KON (+21=64)
+        0x8f, 0x00, 0xf2,                          // 66-68: MOV $F2,#REGADD (+24=67)
+        0xcd, 0x00, 0xbd,                          // 69-71: MOV X,#SP; MOV SP,X (+27=70)
+        0xe8, 0x00,                                // 72-73: MOV A,#A (+2A=73)
+        0x8d, 0x00,                                // 74-75: MOV Y,#Y (+2C=75)
+        0xcd, 0x00,                                // 76-77: MOV X,#X (+2E=77)
+        0x7f                                       // 78:    RETI → PSW/PC をスタックから復元
+    };
+    static_assert(sizeof(bootcode) == 79, "bootcode size check");
 
-    // バイト転送ループ (ストリーミング方式: バイトごとのエコー待ちなし)
-    // SPC700 は 1.024 MHz で動作しポート変化を ~10μs で処理する。
-    // Arduino serial は ~0.8ms/byte と十分遅いため SPC700 が追い付けない心配はない。
-    const uint32_t totalBytes = xferEnd - xferStart;
-    uint8_t counter = 0;
+    // ---- memloader: タイマー値をパッチ ----
+    memloader[0x01] = ram[0xFA]; // Timer0
+    memloader[0x04] = ram[0xFB]; // Timer1
+    memloader[0x07] = ram[0xFC]; // Timer2
 
-    for (uint32_t i = 1; i <= totalBytes; ++i)
+    // ---- bootcode: レジスター値をパッチ ----
+    const int BO = 31; // BOOT_OFFSET
+    bootcode[BO + 0x01] = ram[0xF1] & 0x0F; // SPC_CONTROL (タイマービットのみ)
+    bootcode[BO + 0x04] = ram[0xF4];         // PORT0 元値
+    bootcode[BO + 0x09] = ram[0xF5];         // PORT1 元値
+    bootcode[BO + 0x0E] = ram[0xF6];         // PORT2 元値
+    bootcode[BO + 0x13] = ram[0xF7];         // PORT3 元値
+    bootcode[BO + 0x1B] = dsp[0x6C];         // DSP FLG 元値
+    bootcode[BO + 0x21] = dsp[0x4C];         // DSP KON 元値
+    bootcode[BO + 0x24] = ram[0xF2];         // DSP REGADD 元値
+    bootcode[BO + 0x27] = static_cast<uint8_t>((spc_sp - 3) & 0xFF); // RETI 後の SP
+    bootcode[BO + 0x2A] = spc_a;
+    bootcode[BO + 0x2C] = spc_y;
+    bootcode[BO + 0x2E] = spc_x;
+
+    // ---- PC/PSW を SPC スタックに積む (RETI で復元) ----
+    // スタック ($0100 + SP): 上位アドレスから PCH, PCL, PSW の順
+    ram[0x100 + ((spc_sp - 0) & 0xFF)] = spc_pch;
+    ram[0x100 + ((spc_sp - 1) & 0xFF)] = spc_pcl;
+    ram[0x100 + ((spc_sp - 2) & 0xFF)] = spc_psw;
+
+    // ---- bootcode 配置領域を探す (SPC RAM の上位から連続ゼロ領域) ----
+    const int bootcodeSize = static_cast<int>(sizeof(bootcode));
+    int bootptr = -1;
+
+    // Pass 1: 完全ゼロ
     {
-        // カウンターは 1..255 を循環 (0 は実行コマンドのため使用不可)
-        counter = (counter == 0xFF) ? 0x01 : static_cast<uint8_t>(counter + 1);
-
-        serial.aputWrite(3, ram[xferStart + i]);
-        serial.aputWrite(0, counter);
-
-        if (onProgress && (i % 100) == 0)
+        int count = 0;
+        for (int addr = 0xFFBF; addr >= 0x0100 && bootptr < 0; addr--)
         {
-            float p = 0.02f + static_cast<float>(i) / static_cast<float>(totalBytes) * 0.95f;
-            if (p > 0.97f) p = 0.97f;
-            onProgress(p);
+            count = (ram[addr] == 0x00) ? count + 1 : 0;
+            if (count == bootcodeSize) bootptr = addr;
+        }
+    }
+    // Pass 2: ゼロまたは 0xFF (エコーバッファ等)
+    if (bootptr < 0)
+    {
+        int count = 0;
+        for (int addr = 0xFFBF; addr >= 0x0100 && bootptr < 0; addr--)
+        {
+            count = (ram[addr] == 0x00 || ram[addr] == 0xFF) ? count + 1 : 0;
+            if (count == bootcodeSize) bootptr = addr;
+        }
+    }
+    if (bootptr < 0) return "bootcode 配置領域が見つかりません";
+
+    // ---- bootcode を SPC RAM に埋め込む ----
+    for (int i = 0; i < bootcodeSize; i++)
+        ram[bootptr + i] = bootcode[i];
+
+    // ---- memloader に bootcode アドレスをパッチ (JMP の lo/hi) ----
+    memloader[sizeof(memloader) - 2] = static_cast<uint8_t>(bootptr & 0xFF);
+    memloader[sizeof(memloader) - 1] = static_cast<uint8_t>(bootptr >> 8);
+
+    // ---- 転送中は DSP をミュート (bootcode が元値に復元する) ----
+    dsp[0x6C] = 0x40 | 0x20; // FLG: MUTE(bit6) | ECEN(bit5=エコー無効)
+    dsp[0x4C] = 0x00;        // KON: 全ボイス OFF
+
+    // ====================================================================
+    //   SHVC-SOUND ブート待ち ($AA/$BB)
+    // ====================================================================
+    {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+        uint8_t d0 = 0, d1 = 0;
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            d0 = serial.aputRead(0);
+            d1 = serial.aputRead(1);
+            if (d0 == 0xAA && d1 == 0xBB) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (d0 != 0xAA || d1 != 0xBB)
+        {
+            char msg[192];
+            std::snprintf(msg, sizeof(msg),
+                "SHVC-SOUND boot 失敗: DOUT0=$%02X DOUT1=$%02X ($AA/$BB が来ず 2 秒タイムアウト)",
+                d0, d1);
+            return msg;
+        }
+    }
+    if (onProgress) onProgress(0.02f);
+
+    // ====================================================================
+    //   Stage 1: IPL ROM で memloader を $0006 へアップロード
+    //   (SNESAPU apu_initTransfer(0x0006) 相当)
+    // ====================================================================
+
+    // $CC ハンドシェイク: DIN1=1, DIN2=addr_lo, DIN3=addr_hi, DIN0=$CC → DOUT0=$CC
+    serial.aputWrite(1, 0x01);  // non-zero
+    serial.aputWrite(2, 0x06);  // addr_lo
+    serial.aputWrite(3, 0x00);  // addr_hi
+    serial.aputWrite(0, 0xCC);
+    if (!waitEcho(serial, 0xCC, 2000))
+        return "IPL ROM $CC エコー待ちタイムアウト";
+
+    // memloader を 1 バイトずつエコー検証付きで転送
+    // (DIN1 = データ, DIN0 = カウンター, DOUT0 = エコー)
+    int port0 = 0;
+    for (size_t i = 0; i < sizeof(memloader); i++)
+    {
+        serial.aputWrite(1, memloader[i]);
+        serial.aputWrite(0, static_cast<uint8_t>(port0));
+        if (!waitEcho(serial, static_cast<uint8_t>(port0), 500))
+            return "memloader 転送タイムアウト";
+        port0 = (port0 + 1) & 0xFF;
+    }
+
+    // IPL ROM 終了 & memloader 実行開始
+    // (SNESAPU apu_endTransfer(0x0006) 相当:
+    //  DIN1=0, DIN2=addr_lo, DIN3=addr_hi, DIN0=echo+2 でダミーバイト書き込みと実行トリガー)
+    {
+        uint8_t echo = serial.aputRead(0);
+        int trigger = (static_cast<int>(echo) + 2) & 0xFF;
+        if (trigger == 0) trigger = 2;
+        serial.aputWrite(1, 0x00);
+        serial.aputWrite(3, 0x00);
+        serial.aputWrite(2, 0x06);
+        serial.aputWrite(0, static_cast<uint8_t>(trigger));
+    }
+
+    // memloader 起動確認: memloader が DOUT0=0 を書くまで待つ
+    if (!waitEcho(serial, 0x00, 2000))
+        return "memloader 起動タイムアウト";
+    if (onProgress) onProgress(0.03f);
+
+    // ====================================================================
+    //   Stage 2: 3 バイトチャンク + エコー検証で DSP/RAM を転送
+    // ====================================================================
+    int j = 0x01; // チャンクカウンター (1 から開始)
+
+    // -- DSP レジスター $00-$7F (43 チャンク) --
+    for (int i = 0x00; i < 0x81; i += 3, j = (j + 1) & 0xFF)
+    {
+        serial.aputWrite(1, dsp[i]);
+        serial.aputWrite(2, dsp[i + 1]);
+        if (i < 0x7E) serial.aputWrite(3, dsp[i + 2]); // 最終チャンクは 2 バイトのみ
+        serial.aputWrite(0, static_cast<uint8_t>(j));
+        if (!waitEcho(serial, static_cast<uint8_t>(j), 500))
+            return "DSP 転送タイムアウト";
+    }
+    if (onProgress) onProgress(0.05f);
+
+    // -- SPC RAM $0100-$FFFF (21760 チャンク) --
+    for (int i = 0x0100; i < 0x10000; i += 3, j = (j + 1) & 0xFF)
+    {
+        serial.aputWrite(1, ram[i]);
+        serial.aputWrite(2, ram[i + 1]);
+        serial.aputWrite(3, ram[i + 2]);
+        serial.aputWrite(0, static_cast<uint8_t>(j));
+        if (!waitEcho(serial, static_cast<uint8_t>(j), 500))
+            return "RAM 転送タイムアウト ($0100-$FFFF)";
+
+        if (onProgress && ((i & 0x2FF) == 0x100))
+        {
+            float p = 0.05f + static_cast<float>(i - 0x100) / static_cast<float>(0xFF00) * 0.85f;
+            onProgress(p < 0.90f ? p : 0.90f);
         }
     }
 
-    // 実行: DIN1/2=PC, DIN0=0 → SPC700 が PC へジャンプ (エコー待ち不要)
-    serial.aputWrite(1, static_cast<uint8_t>(pc & 0xFF));
-    serial.aputWrite(2, static_cast<uint8_t>(pc >> 8));
-    serial.aputWrite(3, 0);
-    serial.aputWrite(0, 0);
+    // -- SPC RAM $00-$EF (80 チャンク, bootcode が書き込み) --
+    for (int i = 0x00; i < 0xF0; i += 3, j = (j + 1) & 0xFF)
+    {
+        serial.aputWrite(1, ram[i]);
+        serial.aputWrite(2, ram[i + 1]);
+        serial.aputWrite(3, ram[i + 2]);
+        serial.aputWrite(0, static_cast<uint8_t>(j));
+        if (!waitEcho(serial, static_cast<uint8_t>(j), 500))
+            return "RAM 転送タイムアウト ($00-$EF)";
+    }
+    if (onProgress) onProgress(0.95f);
+
+    // ---- SPC ポートを元値に復元 (bootcode がこれを待って処理を完了する) ----
+    serial.aputWrite(0, ram[0xF4]);
+    serial.aputWrite(1, ram[0xF5]);
+    serial.aputWrite(2, ram[0xF6]);
+    serial.aputWrite(3, ram[0xF7]);
+
+    // ---- bootcode が RETI で元 PC に復帰するまで安定化待ち ----
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
     return "";
 }
@@ -232,42 +369,14 @@ std::string Spc700Loader::upload(SerialPort& serial,
         mergeSamples(spcBuf, gameBuf);
     }
 
-    // 3b. DSP レジスター初期化ヘルパーを注入する
-    // (IPL ROM 転送後の DSP はリセット状態のため snesapu.dll 相当の DSP 設定を再現する)
-    applyDspPatch(spcBuf);
-
-    // 4. SHVC-SOUND ブート待ち ($AA/$BB)
-    uint8_t d0 = 0, d1 = 0;
-    {
-        auto start    = std::chrono::steady_clock::now();
-        auto deadline = start + std::chrono::milliseconds(2000);
-        while (std::chrono::steady_clock::now() < deadline)
-        {
-            d0 = serial.aputRead(0);
-            d1 = serial.aputRead(1);
-            if (d0 == 0xAA && d1 == 0xBB) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-    }
-    if (d0 != 0xAA || d1 != 0xBB)
-    {
-        char msg[192];
-        snprintf(msg, sizeof(msg),
-                 "SHVC-SOUND boot 失敗: DOUT0=$%02X DOUT1=$%02X ($AA/$BB が来ず 2 秒タイムアウト)",
-                 d0, d1);
-        return msg;
-    }
-
-    // 5. SPC700 IPL ROM プロトコルで転送
-    if (auto err = transmitSpc700(serial, spcBuf, onProgress); !err.empty())
+    // 4. LocalTransmitSPC プロトコルで転送
+    if (auto err = transmitLocalSPC(serial, spcBuf, onProgress); !err.empty())
         return err;
 
-    // ストリーミング転送後の残留 RX データを除去
     serial.flushRx();
-
     if (onProgress) onProgress(0.98f);
 
-    // 6. ドライバー起動確認: SPC700 が $CC を DOUT0 に返すまで待つ
+    // 5. ドライバー起動確認: SPC700 が $CC を DOUT0 に返すまで待つ
     for (int i = 0; i < 500; i++)
     {
         if (serial.aputRead(0) == 0xCC)
