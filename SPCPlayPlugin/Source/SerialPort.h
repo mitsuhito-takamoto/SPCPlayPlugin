@@ -51,6 +51,8 @@ private:
 
 #ifdef _WIN32
     HANDLE hSerial = INVALID_HANDLE_VALUE;
+#else
+    int fd = -1;
 #endif
     std::mutex ioMutex;
 };

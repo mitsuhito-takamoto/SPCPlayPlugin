@@ -3,10 +3,16 @@ project(SPCPlayPlugin VERSION 0.1.0)
 
 set(CMAKE_CXX_STANDARD 17)
 
+if(APPLE)
+    set(CMAKE_OSX_ARCHITECTURES "x86_64;arm64" CACHE STRING "macOS universal binary")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
+endif()
+
 add_subdirectory(JUCE)
 
 juce_add_plugin(SPCPlayPlugin
     COMPANY_NAME "mtakamoto"
+    BUNDLE_ID "com.mtakamoto.spcplay"
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
@@ -15,7 +21,7 @@ juce_add_plugin(SPCPlayPlugin
     COPY_PLUGIN_AFTER_BUILD FALSE
     PLUGIN_MANUFACTURER_CODE Mtkt
     PLUGIN_CODE Spcp
-    FORMATS VST3 Standalone
+    FORMATS VST3 AU Standalone
     PRODUCT_NAME "SPCPlay"
 )
 
@@ -34,6 +40,8 @@ target_sources(SPCPlayPlugin
 
 target_compile_options(SPCPlayPlugin PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/utf-8>
+    $<$<CXX_COMPILER_ID:AppleClang>:-Wno-unused-parameter>
+    $<$<CXX_COMPILER_ID:Clang>:-Wno-unused-parameter>
 )
 
 target_compile_definitions(SPCPlayPlugin

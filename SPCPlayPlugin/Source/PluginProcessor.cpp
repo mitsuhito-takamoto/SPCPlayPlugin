@@ -185,6 +185,11 @@ juce::StringArray SPCPlayProcessor::getAvailablePorts()
             ports.add(juce::String(name));
         }
     }
+#elif defined(__APPLE__)
+    // macOS: Arduino は /dev/cu.usbmodem* or /dev/cu.usbserial* として現れる
+    auto devFiles = juce::File("/dev").findChildFiles(juce::File::findFiles, false, "cu.*");
+    for (const auto& f : devFiles)
+        ports.add(f.getFullPathName());
 #endif
     return ports;
 }
