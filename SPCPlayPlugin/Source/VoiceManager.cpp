@@ -2,6 +2,8 @@
 #include <sstream>
 #include <iomanip>
 #include <cmath>
+#include <chrono>
+#include <thread>
 
 VoiceManager::VoiceManager(SerialPort& serial, LogFn logger)
     : serial(serial), logger(std::move(logger))
