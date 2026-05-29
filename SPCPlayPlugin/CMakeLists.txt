@@ -22,6 +22,7 @@ juce_add_plugin(SPCPlayPlugin
     PLUGIN_MANUFACTURER_CODE Mtkt
     PLUGIN_CODE Spcp
     FORMATS VST3 AU Standalone
+    PLUGIN_CHANNEL_CONFIGURATIONS "{0,2}"
     PRODUCT_NAME "SPCPlay"
 )
 

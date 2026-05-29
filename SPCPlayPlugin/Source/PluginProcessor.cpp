@@ -2,7 +2,8 @@
 #include "PluginEditor.h"
 
 SPCPlayProcessor::SPCPlayProcessor()
-    : AudioProcessor(BusesProperties())
+    : AudioProcessor(BusesProperties()
+        .withOutput("Output", juce::AudioChannelSet::stereo(), true))
 {
     addParameter(paramSrcn  = new juce::AudioParameterInt("srcn",  "Sample #",   0, 31,  4));
     addParameter(paramAdsr1 = new juce::AudioParameterInt("adsr1", "ADSR1", 0, 255, 0xFF));
