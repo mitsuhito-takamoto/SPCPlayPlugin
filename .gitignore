@@ -224,3 +224,4 @@ tools/
 .claude/
 snesapu_arduino/.theia/
 SPCPlayPlugin/build_x86
+SPCPlayPlugin/build_mac
