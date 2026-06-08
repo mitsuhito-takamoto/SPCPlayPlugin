@@ -1,0 +1,2689 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>SPC700 シミュレーター</title>
+<style>
+:root {
+  --bg:     #1e1e2e; --bg2: #181825; --bg3: #313244;
+  --fg:     #cdd6f4; --fg2: #a6adc8;
+  --blue:   #89b4fa; --green: #a6e3a1; --red: #f38ba8;
+  --yellow: #f9e2af; --purple: #cba6f7; --teal: #94e2d5;
+  --orange: #fab387; --border: #45475a;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg2); color: var(--fg);
+  font-family: 'Cascadia Code','Fira Code','Consolas',monospace;
+  font-size: 12px; height: 100vh;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+/* ── toolbar ── */
+.toolbar {
+  background: var(--bg); border-bottom: 1px solid var(--border);
+  padding: 5px 10px; display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+}
+.toolbar h1 { font-size: 13px; color: var(--blue); margin-right: 8px; }
+button {
+  background: var(--bg3); color: var(--fg);
+  border: 1px solid var(--border); padding: 3px 9px;
+  border-radius: 4px; cursor: pointer; font-family: inherit; font-size: 11px;
+}
+button:hover { background: var(--border); }
+button.primary { background: var(--blue); color: var(--bg2); border-color: var(--blue); font-weight: bold; }
+button.primary:hover { background: #74a8f0; }
+button:disabled { opacity: 0.35; cursor: default; }
+.sep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
+.speed-wrap { display: flex; align-items: center; gap: 5px; color: var(--fg2); font-size: 11px; }
+input[type=range] { width: 80px; accent-color: var(--blue); }
+/* ── main layout ── */
+.workspace {
+  display: flex; flex: 1; min-height: 0; gap: 1px; background: var(--border);
+}
+/* ── editor pane ── */
+.editor-pane {
+  display: flex; flex-direction: column; flex: 0 0 430px; background: var(--bg); overflow: hidden;
+}
+.pane-header {
+  padding: 3px 8px; font-size: 10px; color: var(--fg2);
+  border-bottom: 1px solid var(--border);
+  display: flex; justify-content: space-between; align-items: center;
+}
+.editor-body { display: flex; flex: 1; overflow: hidden; }
+.line-nums {
+  padding: 4px 4px 4px 6px; color: var(--fg2); opacity: 0.35;
+  text-align: right; user-select: none; min-width: 34px;
+  font-size: 11px; line-height: 16px; overflow: hidden; flex-shrink: 0;
+}
+#code {
+  flex: 1; background: transparent; color: var(--fg);
+  border: none; outline: none; resize: none;
+  padding: 4px 4px 4px 6px; font-family: inherit;
+  font-size: 11px; line-height: 16px; tab-size: 4;
+}
+/* ── right side ── */
+.right-pane {
+  display: flex; flex-direction: column; flex: 1; min-width: 0; overflow: hidden; background: var(--bg2);
+}
+.panels-row {
+  display: flex; gap: 1px; background: var(--border); flex-shrink: 0;
+}
+.panel { background: var(--bg); padding: 7px 8px; overflow: auto; }
+.panel h3 {
+  font-size: 10px; color: var(--fg2); text-transform: uppercase;
+  letter-spacing: .8px; margin-bottom: 6px;
+  border-bottom: 1px solid var(--border); padding-bottom: 3px;
+}
+/* ── registers ── */
+.reg-grid { display: grid; grid-template-columns: 28px 52px 32px; gap: 1px 8px; }
+.rn { color: var(--fg2); }
+.rv { color: var(--yellow); font-size: 13px; }
+.rd { color: var(--fg2); font-size: 10px; }
+.flags { display: flex; gap: 3px; margin-top: 6px; }
+.flag {
+  display: flex; flex-direction: column; align-items: center;
+  background: var(--bg3); border-radius: 3px; padding: 1px 5px;
+}
+.fn { font-size: 9px; color: var(--fg2); }
+.fv { font-size: 12px; font-weight: bold; }
+.fv.on  { color: var(--green); }
+.fv.off { color: var(--border); }
+/* ── source view ── */
+.src-view { display:flex; flex-direction:column; flex:1; overflow:hidden; }
+.src-scroll { flex:1; overflow:auto; font-size:11px; }
+.src-line {
+  display:flex; align-items:stretch; line-height:17px;
+  cursor:default; white-space:pre; border-left:3px solid transparent;
+}
+.src-line:hover { background:rgba(255,255,255,0.03); }
+.src-line.current { background:rgba(203,166,247,0.14); border-left-color:var(--purple); }
+.src-line.bp      { border-left-color:#f38ba8; }
+.src-line.current.bp { border-left-color:var(--purple); }
+.src-ln {
+  color:var(--fg2); opacity:.35; width:38px; flex-shrink:0;
+  text-align:right; padding-right:7px; font-size:10px;
+  user-select:none; cursor:pointer; line-height:17px;
+}
+.src-ln:hover { opacity:.85; }
+.src-ln.bp-mark { color:#f38ba8; opacity:.9; }
+.src-addr {
+  color:var(--teal); opacity:.55; width:52px; flex-shrink:0;
+  font-size:10px; padding-right:6px; line-height:17px;
+}
+.src-txt { flex:1; line-height:17px; padding-right:8px; }
+.src-txt .sc { color:var(--fg2); opacity:.4; }
+.src-txt .sl { color:var(--blue); }
+.src-txt .sd { color:var(--teal); }
+.src-txt .si { color:var(--purple); }
+.src-txt .sn { color:var(--orange); }
+/* ── memloader asm view ── */
+.ml-view { display:none; flex-direction:column; flex:1; overflow:hidden; }
+.ml-view.active { display:flex; }
+.ml-scroll { flex:1; overflow:auto; font-size:11px; }
+.ml-hdr { font-size:10px; color:var(--fg2); opacity:.5; padding:2px 6px;
+          border-bottom:1px solid var(--border); flex-shrink:0;
+          letter-spacing:.05em; }
+.ml-row { display:flex; align-items:center; line-height:17px; white-space:pre;
+          border-left:3px solid transparent; cursor:pointer; }
+.ml-row:hover { background:rgba(255,255,255,0.04); }
+.ml-row.ml-cur { background:rgba(203,166,247,0.14); border-left-color:var(--purple); }
+.ml-row.ml-label { border-left-color:var(--teal); opacity:.7; }
+.ml-row.ml-bp-set { border-left-color:#f38ba8; }
+.ml-row.ml-bp-set .ml-bp { opacity:1; }
+.ml-row:hover .ml-bp { opacity:.35; }
+.ml-bp { width:12px; flex-shrink:0; color:#f38ba8; text-align:center;
+         font-size:11px; line-height:17px; opacity:0; user-select:none; }
+.ml-pc  { width:52px; flex-shrink:0; color:var(--teal); opacity:.6; font-size:10px; padding:0 4px 0 2px; }
+.ml-mn  { flex:1; color:var(--green); padding-right:4px; }
+.ml-mn .kw  { color:var(--purple); }
+.ml-mn .reg { color:var(--yellow); }
+.ml-mn .num { color:var(--orange); }
+.ml-cm  { color:var(--fg2); opacity:.4; font-size:10px; flex-shrink:0; padding-right:6px; }
+/* ── ports ── */
+.port-table { border-collapse: collapse; }
+.port-table td { padding: 2px 5px; font-size: 11px; }
+.port-lbl { color: var(--teal); }
+.port-in-field {
+  width: 48px; background: var(--bg3); color: var(--green);
+  border: 1px solid var(--border); padding: 1px 3px;
+  border-radius: 3px; font-family: inherit; font-size: 11px; text-align: center;
+}
+.port-out-val { color: var(--yellow); min-width: 32px; display: inline-block; }
+.port-arrow { color: var(--fg2); }
+/* ── DSP ── */
+.dsp-panel { flex: 1; min-width: 320px; }
+.dsp-grid {
+  display: grid;
+  grid-template-columns: 28px repeat(16, minmax(18px,1fr));
+  gap: 1px; font-size: 10px;
+}
+.dc {
+  background: var(--bg3); text-align: center; padding: 2px 1px;
+  border-radius: 2px; cursor: default; transition: background .1s;
+}
+.dc:hover { background: var(--border); }
+.dc.hdr  { background: transparent; color: var(--fg2); }
+.dc.voicehdr { color: var(--purple); }
+.dc.rlbl { color: var(--teal); }
+.dc.active-reg { outline: 1px solid var(--blue); }
+/* ── memory ── */
+.mem-pane {
+  display: flex; flex-direction: column; flex: 1; min-height: 120px; background: var(--bg);
+  border-top: 1px solid var(--border); overflow: hidden;
+}
+.mem-controls {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 8px; border-bottom: 1px solid var(--border); flex-shrink: 0;
+}
+.mem-controls h3 {
+  font-size: 10px; color: var(--fg2); text-transform: uppercase; letter-spacing: .8px;
+}
+.mem-addr-in {
+  width: 52px; background: var(--bg3); color: var(--fg);
+  border: 1px solid var(--border); padding: 1px 4px;
+  border-radius: 3px; font-family: inherit; font-size: 11px;
+}
+.mem-dump { flex: 1; overflow-y: auto; padding: 3px 8px; }
+.mem-row { display: flex; gap: 6px; line-height: 17px; }
+.mem-addr { color: var(--fg2); opacity: .5; width: 44px; flex-shrink: 0; }
+.mem-hex  { display: flex; gap: 3px; }
+.mb { width: 19px; text-align: center; cursor: default; border-radius: 2px; }
+.mb.pc  { background: var(--purple); color: var(--bg2); font-weight: bold; }
+.mb.nz  { color: var(--fg); }
+.mb.zz  { color: var(--border); }
+.mem-ascii { color: var(--fg2); opacity: .4; width: 120px; flex-shrink: 0; letter-spacing: 1px; }
+.mem-sep { padding:1px 0 1px 48px; font-size:10px; opacity:.65; border-top:1px solid var(--border);
+           margin-top:3px; white-space:nowrap; letter-spacing:.03em; }
+.mem-rgn { width:30px; flex-shrink:0; font-size:9px; text-align:center; border-radius:2px;
+           padding:0 2px; margin-right:2px; opacity:.75; align-self:center; }
+/* ── protocol pane ── */
+.proto-pane {
+  border-top: 1px solid var(--border); display:flex; flex-direction:column;
+  flex-shrink:0; min-height:160px; max-height:220px;
+}
+.proto-header {
+  display:flex; align-items:center; gap:8px;
+  padding:3px 8px; border-bottom:1px solid var(--border); flex-shrink:0;
+  background:var(--bg3);
+}
+.proto-header h3 { font-size:10px; color:var(--fg2); text-transform:uppercase; letter-spacing:.8px; }
+.proto-body { display:flex; flex:1; overflow:hidden; }
+.proto-ctrl {
+  width:230px; flex-shrink:0; padding:6px 8px;
+  border-right:1px solid var(--border); display:flex;
+  flex-direction:column; gap:5px; overflow-y:auto;
+}
+.pf { display:flex; align-items:center; gap:5px; font-size:11px; }
+.pf label { color:var(--fg2); width:56px; flex-shrink:0; }
+.pf input[type=number] {
+  width:44px; background:var(--bg3); color:var(--fg);
+  border:1px solid var(--border); padding:1px 4px;
+  border-radius:3px; font-family:inherit; font-size:11px;
+}
+.pf .note-name { color:var(--yellow); }
+.pf .port3-val { color:var(--teal); }
+.proto-btns { display:flex; gap:4px; flex-wrap:wrap; }
+.proto-trace { flex:1; overflow-y:auto; padding:4px 8px; font-size:11px; }
+.pt { line-height:16px; white-space:pre; }
+.pt.th { color:var(--blue); }
+.pt.ta { color:var(--yellow); }
+.pt.ts { color:var(--purple); }
+.pt.tk { color:var(--green); }
+.pt.tc { color:var(--fg2); opacity:.45; }
+/* ── log ── */
+.log-pane {
+  height: 68px; border-top: 1px solid var(--border);
+  background: var(--bg2); overflow-y: auto; padding: 3px 8px; flex-shrink: 0;
+}
+.le { font-size: 11px; line-height: 15px; white-space: pre-wrap; }
+.le.err { color: var(--red); }
+.le.ok  { color: var(--green); }
+.le.inf { color: var(--fg2); }
+/* ── status bar ── */
+.statusbar {
+  background: var(--blue); color: var(--bg2);
+  padding: 2px 8px; font-size: 11px; flex-shrink: 0;
+  display: flex; gap: 16px;
+}
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <h1>SPC700 Simulator</h1>
+  <label style="cursor:pointer">
+    <input type="file" id="fileInput" accept=".asm,.s,.inc" style="display:none">
+    <span style="background:var(--bg3);color:var(--fg);border:1px solid var(--border);padding:3px 9px;border-radius:4px;font-size:11px;font-family:inherit">📂 開く</span>
+  </label>
+  <button class="primary" id="btnAsm">アセンブル [F5]</button>
+  <div class="sep"></div>
+  <button id="btnStep"  disabled>ステップ [F10]</button>
+  <button id="btnRun"   disabled>実行 [F9]</button>
+  <button id="btnStop"  disabled>停止</button>
+  <button id="btnReset" disabled>リセット</button>
+  <div class="sep"></div>
+  <div class="speed-wrap">
+    速度: <input type="range" id="spdRange" min="1" max="5000" value="200">
+    <span id="spdLabel">200 steps/f</span>
+  </div>
+</div>
+
+<div class="workspace">
+
+  <!-- editor -->
+  <div class="editor-pane">
+    <div class="pane-header">
+      <span id="fileName">midi_driver.asm (デフォルト)</span>
+      <div style="display:flex;align-items:center;gap:6px">
+        <button id="btnEditToggle" style="font-size:10px;padding:2px 8px">編集</button>
+        <span id="edStat" style="color:var(--fg2);font-size:10px"></span>
+      </div>
+    </div>
+    <!-- Source view (shown after assembly) -->
+    <div class="src-view" id="srcView" style="display:none">
+      <div class="src-scroll" id="srcScroll"></div>
+    </div>
+    <!-- memloader asm view (shown when PC in $0006-$0059) -->
+    <div class="ml-view" id="mlView">
+      <div class="ml-hdr">memloader asm  ($0006-$0057)  — IPL ROMがアップロードしたSPC700プログラム</div>
+      <div class="ml-scroll" id="mlScroll"></div>
+    </div>
+    <!-- Edit view (textarea, shown by default / when editing) -->
+    <div class="editor-body" id="editView">
+      <div class="line-nums" id="lineNums"></div>
+      <textarea id="code" spellcheck="false"></textarea>
+    </div>
+  </div>
+
+  <!-- right -->
+  <div class="right-pane">
+
+    <div class="panels-row">
+
+      <!-- CPU registers -->
+      <div class="panel" style="flex:0 0 auto">
+        <h3>CPU レジスター</h3>
+        <div class="reg-grid">
+          <span class="rn">A</span>  <span class="rv" id="rA">$00</span>  <span class="rd" id="dA">0</span>
+          <span class="rn">X</span>  <span class="rv" id="rX">$00</span>  <span class="rd" id="dX">0</span>
+          <span class="rn">Y</span>  <span class="rv" id="rY">$00</span>  <span class="rd" id="dY">0</span>
+          <span class="rn">SP</span> <span class="rv" id="rSP">$CF</span> <span class="rd" id="dSP">207</span>
+          <span class="rn">PC</span> <span class="rv" id="rPC" style="color:var(--purple)">$0200</span> <span class="rd"></span>
+          <span class="rn">PSW</span><span class="rv" id="rPSW">$00</span> <span class="rd"></span>
+        </div>
+        <div class="flags" id="flagsRow"></div>
+      </div>
+
+      <!-- ports -->
+      <div class="panel" style="flex:0 0 auto">
+        <h3>ポート $F4–$F7</h3>
+        <div style="font-size:10px;color:var(--fg2);margin-bottom:4px">PC→SPC &nbsp; SPC→PC</div>
+        <table class="port-table" id="portTable"></table>
+      </div>
+
+      <!-- DSP -->
+      <div class="panel dsp-panel">
+        <h3>DSP レジスター (DSPADDR=<span id="dspAddrLbl" style="color:var(--blue)">$00</span>)</h3>
+        <div class="dsp-grid" id="dspGrid"></div>
+      </div>
+
+    </div><!-- panels-row -->
+
+    <!-- protocol trace -->
+    <div class="proto-pane">
+      <div class="proto-header">
+        <h3>Host → Arduino → SPC700 プロトコルトレース</h3>
+        <button id="btnProtoClear" style="font-size:10px;padding:1px 6px;margin-left:auto">クリア</button>
+      </div>
+      <div class="proto-body">
+        <div class="proto-ctrl">
+          <div class="pf">
+            <label>Note</label>
+            <input type="number" id="pNote" min="0" max="127" value="60">
+            <span id="pNoteName" class="note-name">C4</span>
+          </div>
+          <div class="pf">
+            <label>Velocity</label>
+            <input type="number" id="pVel" min="1" max="127" value="100">
+          </div>
+          <div class="pf">
+            <label>Voice</label>
+            <input type="number" id="pVoice" min="0" max="7" value="0">
+          </div>
+          <div class="pf">
+            <label>SRCN</label>
+            <input type="number" id="pSrcn" min="0" max="31" value="1">
+          </div>
+          <div class="pf">
+            <label>PORT3</label>
+            <span id="pPort3" class="port3-val">$08</span>
+            <span style="color:var(--fg2);font-size:10px">= v|(s&lt;&lt;3)</span>
+          </div>
+          <div class="proto-btns">
+            <button class="primary" id="btnNoteOn"  disabled style="font-size:10px;padding:2px 8px">Note ON</button>
+            <button id="btnNoteOff" disabled style="font-size:10px;padding:2px 8px">Note OFF</button>
+          </div>
+          <div class="proto-btns">
+            <button id="btnRunAck"  disabled style="font-size:10px;padding:2px 8px">ACK まで実行</button>
+            <button id="btnClrPort" disabled style="font-size:10px;padding:2px 8px">PORT0 クリア</button>
+          </div>
+          <div class="proto-btns">
+            <button id="btnFullAuto" disabled style="font-size:10px;padding:2px 8px;color:var(--green)">全自動 ▶▶</button>
+          </div>
+          <hr style="border:none;border-top:1px solid var(--border);margin:2px 0">
+          <div class="proto-btns">
+            <button id="btnInitHW"   disabled style="font-size:10px;padding:2px 8px;color:var(--teal)">InitHW + Upload ▶</button>
+            <button id="btnStage1Sim" disabled style="font-size:10px;padding:2px 8px;color:var(--orange)">Stage1+2 シム ▶</button>
+            <button id="btnStage1Fast" disabled style="font-size:10px;padding:2px 8px;color:var(--fg2)">⚡高速完了</button>
+          </div>
+        </div>
+        <div class="proto-trace" id="protoTrace">
+          <div class="pt tc">← アセンブル後に Note ON / Note OFF を送信できます</div>
+          <div class="pt tc">  Note ON  → ACK まで実行 → PORT0 クリア  の順に操作してください</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- memory -->
+    <div class="mem-pane">
+      <div class="mem-controls">
+        <h3>メモリー</h3>
+        <button onclick="window.open('https://w.atwiki.jp/snesspec/pages/169.html','_blank')" style="font-size:10px;padding:2px 6px" title="SPC ファイルフォーマット仕様">SPC仕様↗</button>
+        <input class="mem-addr-in" id="memIn" value="0200">
+        <button id="btnGo"   style="font-size:10px;padding:2px 6px">Go</button>
+        <button id="btnGoPC" style="font-size:10px;padding:2px 6px">← PC</button>
+        <span style="color:var(--fg2);font-size:10px;margin-left:4px">■ = PC</span>
+      </div>
+      <div style="font-size:10px;color:var(--fg2);padding:2px 8px 4px;line-height:1.5;border-bottom:1px solid var(--surface2)">
+        ⚠ SPC ファイルと RAM の対応:<br>
+        &nbsp;&nbsp;ファイル <code style="font-size:10px">$0000-$00FF</code> = ヘッダー（CPU レジスター保存値 $0025-$002B など）<br>
+        &nbsp;&nbsp;ファイル <code style="font-size:10px">$0100+</code>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;= RAM ダンプ → このパネルの <code style="font-size:10px">$0000-$FFFF</code> に相当<br>
+        &nbsp;&nbsp;→ ファイル $0025 ≠ RAM $0025 &nbsp;(CPU レジスターは左の CPU パネルで確認)
+      </div>
+      <div class="mem-dump" id="memDump"></div>
+    </div>
+
+  </div><!-- right-pane -->
+</div><!-- workspace -->
+
+<div class="log-pane"  id="logPane"></div>
+<div class="statusbar">
+  <span id="stCyc">Cycles: 0</span>
+  <span id="stPC">PC: $0200</span>
+  <span id="stState">停止</span>
+</div>
+
+<script>
+'use strict';
+// ════════════════════════════════════════════════════════════
+//  DEFAULT CODE (simplified midi_driver.asm)
+// ════════════════════════════════════════════════════════════
+const DEFAULT_CODE = `; ============================================================
+; SPC700 MIDI ドライバー (シミュレーター用簡略版)
+; フル版は spc700/midi_driver.asm を参照
+; ============================================================
+.define CTRL    $F1
+.define DSPADDR $F2
+.define DSPDATA $F3
+.define PORT0   $F4
+.define PORT1   $F5
+.define PORT2   $F6
+.define PORT3   $F7
+
+.define DSP_MVOLL $0C
+.define DSP_MVOLR $1C
+.define DSP_KON   $4C
+.define DSP_KOF   $5C
+.define DSP_DIR   $5D
+.define DSP_FLG   $6C
+
+.define ZP_CMD   $10
+.define ZP_NOTE  $11
+.define ZP_VEL   $12
+.define ZP_VOICE $13
+.define ZP_VBASE $14
+.define ZP_SRCN  $18
+.define ZP_TMP   $17
+
+.define CMD_NOTE_ON  $01
+.define CMD_NOTE_OFF $02
+.define READY_SIGNAL $CC
+.define DIR_PAGE     $3C
+
+.spc700
+.org $0200
+
+main:
+    MOV X, #$CF
+    MOV SP, X
+    MOV CTRL, #$00
+
+    ; --- DSP 初期化 ---
+    MOV DSPADDR, #DSP_FLG
+    MOV DSPDATA, #$20
+    MOV DSPADDR, #DSP_KOF
+    MOV DSPDATA, #$FF
+    MOV DSPADDR, #DSP_KON
+    MOV DSPDATA, #$00
+    MOV DSPADDR, #DSP_MVOLL
+    MOV DSPDATA, #$7F
+    MOV DSPADDR, #DSP_MVOLR
+    MOV DSPDATA, #$7F
+    MOV DSPADDR, #DSP_DIR
+    MOV DSPDATA, #DIR_PAGE
+
+    ; 全ボイス音量を 0 に初期化
+    MOV Y, #$00
+voice_init_loop:
+    MOV A, Y
+    ASL A
+    ASL A
+    ASL A
+    ASL A           ; A = voice * 16
+    MOV DSPADDR, A  ; VOL L
+    MOV DSPDATA, #$00
+    CLRC
+    ADC A, #$01
+    MOV DSPADDR, A  ; VOL R
+    MOV DSPDATA, #$00
+    INC Y
+    MOV A, Y
+    CMP A, #$08
+    BNE voice_init_loop
+
+    MOV PORT0, #READY_SIGNAL  ; PC に準備完了通知
+
+; --- メインループ ---
+main_loop:
+    MOV A, PORT0
+    CMP A, #$00
+    BEQ main_loop   ; アイドル中は待つ
+
+    MOV ZP_CMD, A
+    MOV A, PORT1
+    MOV ZP_NOTE, A
+    MOV A, PORT2
+    MOV ZP_VEL, A
+    MOV A, PORT3
+    MOV ZP_TMP, A
+    AND A, #$07
+    MOV ZP_VOICE, A
+    MOV A, ZP_TMP
+    LSR A
+    LSR A
+    LSR A
+    MOV ZP_SRCN, A
+
+    MOV A, ZP_CMD
+    CMP A, #CMD_NOTE_ON
+    BEQ do_note_on
+    CMP A, #CMD_NOTE_OFF
+    BEQ do_note_off
+    BRA main_loop
+
+do_note_on:
+    CALL !note_on
+    BRA cmd_ack
+do_note_off:
+    CALL !note_off
+
+cmd_ack:
+    MOV A, ZP_CMD
+    MOV PORT0, A    ; ACK
+cmd_wait_clear:
+    MOV A, PORT0
+    CMP A, #$00
+    BNE cmd_wait_clear
+    MOV PORT0, #$00
+    BRA main_loop
+
+; ── note_on ──────────────────────────────────────
+note_on:
+    MOV A, ZP_VOICE
+    ASL A
+    ASL A
+    ASL A
+    ASL A
+    MOV ZP_VBASE, A
+
+    ; SRCN
+    MOV A, ZP_VBASE
+    CLRC
+    ADC A, #$04
+    MOV DSPADDR, A
+    MOV DSPDATA, ZP_SRCN
+
+    ; ADSR1
+    MOV A, ZP_VBASE
+    CLRC
+    ADC A, #$05
+    MOV DSPADDR, A
+    MOV DSPDATA, #$FF
+
+    ; ADSR2
+    MOV A, ZP_VBASE
+    CLRC
+    ADC A, #$06
+    MOV DSPADDR, A
+    MOV DSPDATA, #$EC
+
+    ; VOL L/R = vel / 2
+    MOV A, ZP_VEL
+    LSR A
+    MOV ZP_TMP, A
+    MOV A, ZP_VBASE
+    CLRC
+    ADC A, #$00
+    MOV DSPADDR, A
+    MOV DSPDATA, ZP_TMP
+    MOV A, ZP_VBASE
+    CLRC
+    ADC A, #$01
+    MOV DSPADDR, A
+    MOV DSPDATA, ZP_TMP
+
+    ; PITCH (note 番号をそのままピッチ lo に使う簡易版)
+    MOV A, ZP_VBASE
+    CLRC
+    ADC A, #$02
+    MOV DSPADDR, A
+    MOV DSPDATA, ZP_NOTE
+    MOV A, ZP_VBASE
+    CLRC
+    ADC A, #$03
+    MOV DSPADDR, A
+    MOV DSPDATA, #$10   ; pitch hi = $10 (ノート60付近)
+
+    ; KON
+    MOV A, ZP_VOICE
+    CALL !get_voice_bit
+    MOV DSPADDR, #DSP_KON
+    MOV DSPDATA, A
+    MOV Y, #10
+kon_wait:
+    DBNZ Y, kon_wait
+    MOV DSPDATA, #$00
+    RET
+
+; ── note_off ─────────────────────────────────────
+note_off:
+    MOV A, ZP_VOICE
+    CALL !get_voice_bit
+    MOV DSPADDR, #DSP_KOF
+    MOV DSPDATA, A
+    RET
+
+; ── get_voice_bit: A = 1 << voice ────────────────
+get_voice_bit:
+    MOV Y, A
+    MOV A, #$01
+    CMP Y, #$00
+    BEQ gvb_done
+gvb_loop:
+    ASL A
+    DBNZ Y, gvb_loop
+gvb_done:
+    RET
+`;
+
+// ════════════════════════════════════════════════════════════
+//  INSTRUCTION TABLE
+// ════════════════════════════════════════════════════════════
+// ops: operand type patterns
+// b:   encoder(val0, val1, ...) → byte[]
+const INST = [
+  // implied
+  {m:'NOP',  ops:[],      b:()=>[0x00]},
+  {m:'CLRC', ops:[],      b:()=>[0x60]},
+  {m:'SETC', ops:[],      b:()=>[0x80]},
+  {m:'CLRP', ops:[],      b:()=>[0x20]},
+  {m:'SETP', ops:[],      b:()=>[0x40]},
+  {m:'CLRV', ops:[],      b:()=>[0xE0]},
+  {m:'NOTC', ops:[],      b:()=>[0xED]},
+  {m:'EI',   ops:[],      b:()=>[0xA0]},
+  {m:'DI',   ops:[],      b:()=>[0xC0]},
+  {m:'RET',  ops:[],      b:()=>[0x6F]},
+  {m:'RETI', ops:[],      b:()=>[0x7F]},
+  {m:'XCN',  ops:['A'],   b:()=>[0x9F]},
+  {m:'MUL',  ops:['YA'],  b:()=>[0xCF]},
+  {m:'DIV',  ops:['YA','X'], b:()=>[0x9E]},
+  {m:'DAA',  ops:['A'],   b:()=>[0xDF]},
+  {m:'DAS',  ops:['A'],   b:()=>[0xBE]},
+  // shifts
+  {m:'ASL', ops:['A'],   b:()=>[0x1C]},
+  {m:'ASL', ops:['dp'],  b:a=>[0x0B,a]},
+  {m:'ASL', ops:['abs'], b:a=>[0x0C,a&255,a>>8]},
+  {m:'LSR', ops:['A'],   b:()=>[0x5C]},
+  {m:'LSR', ops:['dp'],  b:a=>[0x4B,a]},
+  {m:'LSR', ops:['abs'], b:a=>[0x4C,a&255,a>>8]},
+  {m:'ROL', ops:['A'],   b:()=>[0x3C]},
+  {m:'ROL', ops:['dp'],  b:a=>[0x2B,a]},
+  {m:'ROR', ops:['A'],   b:()=>[0x7C]},
+  {m:'ROR', ops:['dp'],  b:a=>[0x6B,a]},
+  // inc/dec
+  {m:'INC', ops:['A'],   b:()=>[0xBC]},
+  {m:'INC', ops:['X'],   b:()=>[0x3D]},
+  {m:'INC', ops:['Y'],   b:()=>[0xFC]},
+  {m:'INC', ops:['dp'],    b:a=>[0xAB,a]},
+  {m:'INC', ops:['dp_x'], b:a=>[0xBB,a]},
+  {m:'INC', ops:['abs'],  b:a=>[0xAC,a&255,a>>8]},
+  {m:'INCW',ops:['dp'],   b:a=>[0x3A,a]},
+  {m:'DEC', ops:['A'],    b:()=>[0x9C]},
+  {m:'DEC', ops:['X'],    b:()=>[0x1D]},
+  {m:'DEC', ops:['Y'],    b:()=>[0xDC]},
+  {m:'DEC', ops:['dp'],   b:a=>[0x8B,a]},
+  {m:'DEC', ops:['dp_x'], b:a=>[0x9B,a]},
+  {m:'DEC', ops:['abs'],  b:a=>[0x8C,a&255,a>>8]},
+  {m:'DECW',ops:['dp'],   b:a=>[0x1A,a]},
+  // branches (2 bytes: opcode + rel)
+  {m:'BPL', ops:['rel'], b:r=>[0x10,r&255]},
+  {m:'BMI', ops:['rel'], b:r=>[0x30,r&255]},
+  {m:'BVC', ops:['rel'], b:r=>[0x50,r&255]},
+  {m:'BVS', ops:['rel'], b:r=>[0x70,r&255]},
+  {m:'BCC', ops:['rel'], b:r=>[0x90,r&255]},
+  {m:'BLT', ops:['rel'], b:r=>[0x90,r&255]},
+  {m:'BCS', ops:['rel'], b:r=>[0xB0,r&255]},
+  {m:'BGE', ops:['rel'], b:r=>[0xB0,r&255]},
+  {m:'BNE', ops:['rel'], b:r=>[0xD0,r&255]},
+  {m:'BEQ', ops:['rel'], b:r=>[0xF0,r&255]},
+  {m:'BRA', ops:['rel'], b:r=>[0x2F,r&255]},
+  // DBNZ
+  {m:'DBNZ', ops:['Y','rel'],  b:(y,r)=>[0xFE,r&255]},
+  {m:'DBNZ', ops:['dp','rel'], b:(d,r)=>[0x6E,d,r&255]},
+  // call/jmp
+  {m:'CALL', ops:['abs'],   b:a=>[0x3F,a&255,a>>8]},
+  {m:'JMP',  ops:['abs'],   b:a=>[0x5F,a&255,a>>8]},
+  {m:'JMP',  ops:['abs_x'], b:a=>[0x1F,a&255,a>>8]},
+  // push/pop
+  {m:'PUSH', ops:['A'],   b:()=>[0x2D]},
+  {m:'PUSH', ops:['X'],   b:()=>[0x4D]},
+  {m:'PUSH', ops:['Y'],   b:()=>[0x6D]},
+  {m:'PUSH', ops:['PSW'], b:()=>[0x0D]},
+  {m:'POP',  ops:['A'],   b:()=>[0xAE]},
+  {m:'POP',  ops:['X'],   b:()=>[0xCE]},
+  {m:'POP',  ops:['Y'],   b:()=>[0xEE]},
+  {m:'POP',  ops:['PSW'], b:()=>[0x8E]},
+  // MOV A, src
+  {m:'MOV', ops:['A','imm'],   b:(a,v)=>[0xE8,v&255]},
+  {m:'MOV', ops:['A','dp'],    b:(a,v)=>[0xE4,v]},
+  {m:'MOV', ops:['A','dp_x'],  b:(a,v)=>[0xF4,v]},
+  {m:'MOV', ops:['A','abs'],   b:(a,v)=>[0xE5,v&255,v>>8]},
+  {m:'MOV', ops:['A','abs_x'], b:(a,v)=>[0xF5,v&255,v>>8]},
+  {m:'MOV', ops:['A','abs_y'], b:(a,v)=>[0xF6,v&255,v>>8]},
+  {m:'MOV', ops:['A','ind_x'], b:()=>[0xE6]},
+  {m:'MOV', ops:['A','x_ind'], b:(a,v)=>[0xE7,v]},
+  {m:'MOV', ops:['A','ind_y'], b:(a,v)=>[0xF7,v]},
+  {m:'MOV', ops:['A','X'],     b:()=>[0x7D]},
+  {m:'MOV', ops:['A','Y'],     b:()=>[0xDD]},
+  // MOV X, src
+  {m:'MOV', ops:['X','imm'],   b:(a,v)=>[0xCD,v&255]},
+  {m:'MOV', ops:['X','A'],     b:()=>[0x5D]},
+  {m:'MOV', ops:['X','dp'],    b:(a,v)=>[0xF8,v]},
+  {m:'MOV', ops:['X','abs'],   b:(a,v)=>[0xE9,v&255,v>>8]},
+  {m:'MOV', ops:['X','SP'],    b:()=>[0x9D]},
+  // MOV Y, src
+  {m:'MOV', ops:['Y','imm'],   b:(a,v)=>[0x8D,v&255]},
+  {m:'MOV', ops:['Y','A'],     b:()=>[0xFD]},
+  {m:'MOV', ops:['Y','dp'],    b:(a,v)=>[0xEB,v]},
+  {m:'MOV', ops:['Y','abs'],   b:(a,v)=>[0xEC,v&255,v>>8]},
+  // MOV SP, X
+  {m:'MOV', ops:['SP','X'],    b:()=>[0xBD]},
+  // MOV dp, src  (note: MOV dp,#imm encodes as $8F imm dp)
+  {m:'MOV', ops:['dp','A'],    b:d=>[0xC4,d]},
+  {m:'MOV', ops:['dp','X'],    b:d=>[0xD8,d]},
+  {m:'MOV', ops:['dp','Y'],    b:d=>[0xCB,d]},
+  {m:'MOV', ops:['dp','imm'],  b:(d,v)=>[0x8F,v&255,d]},
+  {m:'MOV', ops:['dp','dp'],   b:(d,s)=>[0xFA,s,d]},
+  {m:'MOV', ops:['dp_x','A'],  b:d=>[0xD4,d]},
+  {m:'MOV', ops:['dp_y','X'],  b:d=>[0xDB,d]},
+  // MOV abs, src
+  {m:'MOV', ops:['abs','A'],   b:d=>[0xC5,d&255,d>>8]},
+  {m:'MOV', ops:['abs','X'],   b:d=>[0xC9,d&255,d>>8]},
+  {m:'MOV', ops:['abs','Y'],   b:d=>[0xCC,d&255,d>>8]},
+  {m:'MOV', ops:['abs_x','A'], b:d=>[0xD5,d&255,d>>8]},
+  {m:'MOV', ops:['abs_y','A'], b:d=>[0xD6,d&255,d>>8]},
+  // MOV indirect
+  {m:'MOV', ops:['ind_x','A'],     b:()=>[0xC6]},
+  {m:'MOV', ops:['x_ind','A'],     b:(d,a)=>[0xC7,d]},
+  {m:'MOV', ops:['ind_y','A'],     b:(d,a)=>[0xD7,d]},
+  {m:'MOV', ops:['ind_x_inc','A'], b:()=>[0xAF]},
+  // AND
+  {m:'AND', ops:['A','imm'],  b:(a,v)=>[0x28,v&255]},
+  {m:'AND', ops:['A','dp'],   b:(a,v)=>[0x24,v]},
+  {m:'AND', ops:['A','dp_x'], b:(a,v)=>[0x34,v]},
+  {m:'AND', ops:['A','abs'],  b:(a,v)=>[0x25,v&255,v>>8]},
+  {m:'AND', ops:['dp','imm'], b:(d,v)=>[0x38,v&255,d]},
+  {m:'AND', ops:['dp','dp'],  b:(d,s)=>[0x29,s,d]},
+  // OR
+  {m:'OR',  ops:['A','imm'],  b:(a,v)=>[0x08,v&255]},
+  {m:'OR',  ops:['A','dp'],   b:(a,v)=>[0x04,v]},
+  {m:'OR',  ops:['A','abs'],  b:(a,v)=>[0x05,v&255,v>>8]},
+  {m:'OR',  ops:['dp','imm'], b:(d,v)=>[0x18,v&255,d]},
+  {m:'OR',  ops:['dp','dp'],  b:(d,s)=>[0x09,s,d]},
+  // EOR
+  {m:'EOR', ops:['A','imm'],  b:(a,v)=>[0x48,v&255]},
+  {m:'EOR', ops:['A','dp'],   b:(a,v)=>[0x44,v]},
+  {m:'EOR', ops:['A','abs'],  b:(a,v)=>[0x45,v&255,v>>8]},
+  {m:'EOR', ops:['dp','imm'], b:(d,v)=>[0x58,v&255,d]},
+  {m:'EOR', ops:['dp','dp'],  b:(d,s)=>[0x49,s,d]},
+  // CMP
+  {m:'CMP', ops:['A','imm'],  b:(a,v)=>[0x68,v&255]},
+  {m:'CMP', ops:['A','dp'],   b:(a,v)=>[0x64,v]},
+  {m:'CMP', ops:['A','dp_x'], b:(a,v)=>[0x74,v]},
+  {m:'CMP', ops:['A','abs'],  b:(a,v)=>[0x65,v&255,v>>8]},
+  {m:'CMP', ops:['X','imm'],  b:(a,v)=>[0xC8,v&255]},
+  {m:'CMP', ops:['X','dp'],   b:(a,v)=>[0x3E,v]},
+  {m:'CMP', ops:['Y','imm'],  b:(a,v)=>[0xAD,v&255]},
+  {m:'CMP', ops:['Y','dp'],   b:(a,v)=>[0x7E,v]},
+  {m:'CMP', ops:['dp','imm'], b:(d,v)=>[0x78,v&255,d]},
+  {m:'CMP', ops:['dp','dp'],  b:(d,s)=>[0x69,s,d]},
+  // ADC
+  {m:'ADC', ops:['A','imm'],  b:(a,v)=>[0x88,v&255]},
+  {m:'ADC', ops:['A','dp'],   b:(a,v)=>[0x84,v]},
+  {m:'ADC', ops:['A','dp_x'], b:(a,v)=>[0x94,v]},
+  {m:'ADC', ops:['A','abs'],  b:(a,v)=>[0x85,v&255,v>>8]},
+  {m:'ADC', ops:['dp','imm'], b:(d,v)=>[0x98,v&255,d]},
+  {m:'ADC', ops:['dp','dp'],  b:(d,s)=>[0x89,s,d]},
+  // SBC
+  {m:'SBC', ops:['A','imm'],  b:(a,v)=>[0xA8,v&255]},
+  {m:'SBC', ops:['A','dp'],   b:(a,v)=>[0xA4,v]},
+  {m:'SBC', ops:['A','abs'],  b:(a,v)=>[0xA5,v&255,v>>8]},
+  {m:'SBC', ops:['dp','imm'], b:(d,v)=>[0xB8,v&255,d]},
+  {m:'SBC', ops:['dp','dp'],  b:(d,s)=>[0xA9,s,d]},
+];
+
+const BRANCH_SET = new Set(['BPL','BMI','BVC','BVS','BCC','BLT','BCS','BGE','BNE','BEQ','BRA']);
+
+// ════════════════════════════════════════════════════════════
+//  ASSEMBLER
+// ════════════════════════════════════════════════════════════
+class Assembler {
+  reset() {
+    this.syms   = {};        // label/define → number
+    this.errors = [];
+    this.rom    = new Uint8Array(65536);
+    this.lineMap = {};       // address → line index
+    this.addrMap = {};       // line index → address
+  }
+
+  toNum(s) {
+    if (!s) return null;
+    s = s.trim();
+    if (s.startsWith('$'))  return parseInt(s.slice(1), 16);
+    if (s.startsWith('0x')) return parseInt(s, 16);
+    if (s.startsWith('%'))  return parseInt(s.slice(1), 2);
+    if (/^-?\d+$/.test(s))  return parseInt(s, 10);
+    return null;
+  }
+
+  resolve(tok, syms) {
+    if (!tok) return null;
+    tok = tok.trim();
+    const n = this.toNum(tok);
+    if (n !== null) return n;
+    return (tok in syms) ? syms[tok] : null;
+  }
+
+  // Parse one operand string → {type, value}
+  parseOp(s, syms, isBranch) {
+    if (!s) return null;
+    s = s.trim();
+    if (!s) return null;
+    if (s === 'A')       return {type:'A'};
+    if (s === 'X')       return {type:'X'};
+    if (s === 'Y')       return {type:'Y'};
+    if (s === 'SP')      return {type:'SP'};
+    if (s === 'PSW')     return {type:'PSW'};
+    if (s === 'YA')      return {type:'YA'};
+    if (s === '(X)')     return {type:'ind_x'};
+    if (s === '(X)+')    return {type:'ind_x_inc'};
+    if (s.startsWith('#')) {
+      const v = this.resolve(s.slice(1), syms);
+      return {type:'imm', value: v !== null ? v & 255 : null, raw: s.slice(1)};
+    }
+    if (s.startsWith('!')) {
+      const rest = s.slice(1);
+      if (rest.endsWith('+X')) return {type:'abs_x', value: this.resolve(rest.slice(0,-2), syms), raw: rest.slice(0,-2)};
+      if (rest.endsWith('+Y')) return {type:'abs_y', value: this.resolve(rest.slice(0,-2), syms), raw: rest.slice(0,-2)};
+      return {type:'abs', value: this.resolve(rest, syms), raw: rest};
+    }
+    if (s.startsWith('[')) {
+      if (s.endsWith('+X]')) return {type:'x_ind', value: this.resolve(s.slice(1,-3), syms)};
+      if (s.endsWith(']+Y')) return {type:'ind_y', value: this.resolve(s.slice(1,-3), syms)};
+    }
+    if (s.endsWith('+X')) return {type:'dp_x', value: this.resolve(s.slice(0,-2), syms)};
+    if (s.endsWith('+Y')) return {type:'dp_y', value: this.resolve(s.slice(0,-2), syms)};
+    if (isBranch)         return {type:'rel', value: this.resolve(s, syms), raw: s};
+    const v = this.resolve(s, syms);
+    if (v !== null) return {type: (v >= 0 && v <= 255) ? 'dp' : 'abs', value: v};
+    return {type:'abs', value: null, raw: s};  // forward ref
+  }
+
+  splitOps(s) {
+    if (!s || !s.trim()) return [];
+    const res = []; let cur = '', d = 0;
+    for (const c of s) {
+      if (c==='('||c==='[') d++;
+      else if (c===')'||c===']') d--;
+      else if (c===','&&d===0) { res.push(cur.trim()); cur=''; continue; }
+      cur += c;
+    }
+    if (cur.trim()) res.push(cur.trim());
+    return res;
+  }
+
+  parseLine(raw) {
+    let line = raw;
+    const si = line.indexOf(';');
+    if (si !== -1) line = line.slice(0, si);
+    line = line.trim();
+    if (!line) return null;
+    let label = null;
+    const ci = line.indexOf(':');
+    if (ci !== -1) {
+      const cand = line.slice(0, ci).trim();
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(cand)) {
+        label = cand;
+        line  = line.slice(ci+1).trim();
+        if (!line) return {label, mnem:null, ops:[]};
+      }
+    }
+    if (!line) return {label, mnem:null, ops:[]};
+    const sp = line.search(/\s/);
+    const mnem = sp === -1 ? line : line.slice(0,sp);
+    const opStr = sp === -1 ? '' : line.slice(sp+1).trim();
+    return {label, mnem: mnem.toUpperCase(), ops: this.splitOps(opStr)};
+  }
+
+  findInst(mnem, t1, t2) {
+    const types = [t1, t2].filter(Boolean).map(o=>o.type);
+    for (const ins of INST) {
+      if (ins.m !== mnem || ins.ops.length !== types.length) continue;
+      let ok = true;
+      for (let i = 0; i < ins.ops.length; i++) {
+        const p = ins.ops[i], g = types[i];
+        if (p === g) continue;
+        if (p === 'rel' && (g==='dp'||g==='abs'||g==='rel')) continue;
+        ok = false; break;
+      }
+      if (ok) return ins;
+    }
+    return null;
+  }
+
+  instSize(ins) {
+    // call b with dummy zeros to find byte count
+    return ins.b(...Array(ins.ops.length).fill(0)).length;
+  }
+
+  assemble(src) {
+    this.reset();
+    const lines = src.split('\n');
+    let inMemMap = false;
+
+    // Pass 0: collect .define
+    for (const line of lines) {
+      const tu = line.trim().toUpperCase();
+      if (tu.startsWith('.MEMORYMAP')) { inMemMap = true; continue; }
+      if (tu.startsWith('.ENDME'))     { inMemMap = false; continue; }
+      if (inMemMap) continue;
+      const m = line.trim().match(/^\.define\s+(\w+)\s+(\S+)/i);
+      if (m) {
+        const v = this.resolve(m[2], this.syms);
+        if (v !== null) this.syms[m[1]] = v;
+      }
+    }
+
+    // Pass 1: collect label addresses
+    inMemMap = false;
+    let pc = 0;
+    for (let li = 0; li < lines.length; li++) {
+      const tu = lines[li].trim().toUpperCase();
+      if (tu.startsWith('.MEMORYMAP')) { inMemMap=true; continue; }
+      if (tu.startsWith('.ENDME'))     { inMemMap=false; continue; }
+      if (inMemMap) continue;
+      if (/^\.(SPC700|BANK|SLOT|ROMBANKSIZE|ROMBANKS|DEFAULTSLOT|DEFINE)/i.test(lines[li].trim())) continue;
+
+      const orgM = lines[li].trim().match(/^\.org\s+(\S+)/i);
+      if (orgM) { const v=this.resolve(orgM[1],this.syms); if(v!==null) pc=v; continue; }
+
+      const dbM = lines[li].trim().match(/^\.db\s+(.+)$/i);
+      if (dbM) { pc += this.parseDB(dbM[1]).length; continue; }
+
+      const p = this.parseLine(lines[li]);
+      if (!p) continue;
+      if (p.label) this.syms[p.label] = pc;
+      if (p.mnem) {
+        const sz = this.sizeOf(p.mnem, p.ops);
+        this.addrMap[li] = pc;
+        pc += sz;
+      }
+    }
+
+    // Pass 2: emit
+    inMemMap = false;
+    pc = 0;
+    for (let li = 0; li < lines.length; li++) {
+      const tu = lines[li].trim().toUpperCase();
+      if (tu.startsWith('.MEMORYMAP')) { inMemMap=true; continue; }
+      if (tu.startsWith('.ENDME'))     { inMemMap=false; continue; }
+      if (inMemMap) continue;
+      if (/^\.(SPC700|BANK|SLOT|ROMBANKSIZE|ROMBANKS|DEFAULTSLOT|DEFINE)/i.test(lines[li].trim())) continue;
+
+      const orgM = lines[li].trim().match(/^\.org\s+(\S+)/i);
+      if (orgM) { const v=this.resolve(orgM[1],this.syms); if(v!==null) pc=v; continue; }
+
+      const dbM = lines[li].trim().match(/^\.db\s+(.+)$/i);
+      if (dbM) {
+        for (const b of this.parseDB(dbM[1])) {
+          this.rom[pc&0xFFFF] = b&255;
+          this.lineMap[pc] = li;
+          pc++;
+        }
+        continue;
+      }
+
+      const p = this.parseLine(lines[li]);
+      if (!p || !p.mnem) continue;
+
+      const isBr   = BRANCH_SET.has(p.mnem);
+      const isDbnz = p.mnem === 'DBNZ';
+
+      // For DBNZ: op0=register/dp (not branch), op1=branch target
+      const o0 = p.ops[0] ? this.parseOp(p.ops[0], this.syms, isBr)                       : null;
+      const o1 = p.ops[1] ? this.parseOp(p.ops[1], this.syms, isBr || isDbnz)              : null;
+
+      const ins = this.findInst(p.mnem, o0, o1);
+      if (!ins) {
+        this.errors.push({li, msg:`不明な命令: ${lines[li].trim()}`});
+        continue;
+      }
+
+      const instPC = pc;
+      const sz     = this.instSize(ins);
+      const args   = [];
+
+      for (let i = 0; i < ins.ops.length; i++) {
+        const pat = ins.ops[i];
+        const op  = i===0 ? o0 : o1;
+        const val = op ? (op.value ?? 0) : 0;
+        if (pat === 'rel') {
+          let off = (val - (instPC + sz)) & 0xFF;
+          if (off > 127) off -= 256;
+          args.push(off & 255);
+        } else {
+          args.push(val);
+        }
+      }
+
+      const bytes = ins.b(...args);
+      this.lineMap[pc] = li;
+      this.addrMap[li] = pc;
+      for (const b of bytes) { this.rom[pc++&0xFFFF] = b&255; }
+    }
+
+    return this.errors.length === 0;
+  }
+
+  sizeOf(mnem, ops) {
+    if (BRANCH_SET.has(mnem)) return 2;
+    if (mnem === 'DBNZ') {
+      const o0 = ops[0] ? this.parseOp(ops[0], this.syms, false) : null;
+      return (o0 && o0.type === 'dp') ? 3 : 2;
+    }
+    if (mnem === 'CALL' || mnem === 'JMP') return 3;
+    const o0 = ops[0] ? this.parseOp(ops[0], this.syms, false) : null;
+    const o1 = ops[1] ? this.parseOp(ops[1], this.syms, false) : null;
+    const ins = this.findInst(mnem, o0, o1);
+    return ins ? this.instSize(ins) : 1;
+  }
+
+  parseDB(s) {
+    const bytes = [];
+    const ci = s.indexOf(';');
+    if (ci !== -1) s = s.slice(0, ci);
+    for (const tok of s.split(',')) {
+      const v = this.resolve(tok.trim(), this.syms);
+      if (v !== null) bytes.push(v & 255);
+    }
+    return bytes;
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+//  SPC700 CPU
+// ════════════════════════════════════════════════════════════
+class SPC700 {
+  constructor() {
+    this.ram    = new Uint8Array(65536);
+    this.dsp    = new Uint8Array(128);
+    this.A = 0; this.X = 0; this.Y = 0;
+    this.SP = 0xCF; this.PC = 0x0200; this.PSW = 0;
+    this.portIn  = new Uint8Array(4);  // PC → SPC (PC が書き込む)
+    this.portOut = new Uint8Array(4);  // SPC → PC (SPC が書き込む)
+    this.dspAddr = 0;
+    this.cycles  = 0;
+    this.halted  = false;
+    this.haltMsg = '';
+  }
+
+  get C(){ return  this.PSW      & 1; }
+  get Z(){ return (this.PSW>>1)  & 1; }
+  get H(){ return (this.PSW>>3)  & 1; }
+  get P(){ return (this.PSW>>5)  & 1; }
+  get V(){ return (this.PSW>>6)  & 1; }
+  get N(){ return (this.PSW>>7)  & 1; }
+  setC(v){ v ? this.PSW|=0x01 : this.PSW&=~0x01&255; }
+  setZ(v){ v ? this.PSW|=0x02 : this.PSW&=~0x02&255; }
+  setH(v){ v ? this.PSW|=0x08 : this.PSW&=~0x08&255; }
+  setV(v){ v ? this.PSW|=0x40 : this.PSW&=~0x40&255; }
+  setN(v){ v ? this.PSW|=0x80 : this.PSW&=~0x80&255; }
+
+  nz(v){ v&=255; this.setN(v&0x80); this.setZ(v===0); return v; }
+
+  dpBase(){ return this.P ? 0x0100 : 0x0000; }
+  dpA(off){ return (this.dpBase()+(off&255))&0xFFFF; }
+  rdp(off){ return this.rd(this.dpA(off)); }
+  wdp(off,v){ this.wr(this.dpA(off),v); }
+
+  rd(addr){
+    addr &= 0xFFFF;
+    if(addr===0x00F2) return this.dspAddr;
+    if(addr===0x00F3) return this.dsp[this.dspAddr&0x7F];
+    if(addr>=0x00F4&&addr<=0x00F7) return this.portIn[addr-0x00F4];
+    return this.ram[addr];
+  }
+  wr(addr,val){
+    addr&=0xFFFF; val&=255;
+    if(addr===0x00F2){ this.dspAddr=val; this.ram[addr]=val; return; }
+    if(addr===0x00F3){ this.dsp[this.dspAddr&0x7F]=val; return; }
+    if(addr>=0x00F4&&addr<=0x00F7){
+      this.portOut[addr-0x00F4]=val; this.ram[addr]=val; return;
+    }
+    this.ram[addr]=val;
+  }
+
+  fc(){ const v=this.rd(this.PC); this.PC=(this.PC+1)&0xFFFF; return v; }
+  fw(){ const lo=this.fc(),hi=this.fc(); return lo|(hi<<8); }
+  push(v){ this.wr(0x0100+this.SP,v&255); this.SP=(this.SP-1)&255; }
+  pop(){   this.SP=(this.SP+1)&255; return this.rd(0x0100+this.SP); }
+  sb(b){   return b>=128?b-256:b; }
+
+  cmp8(a,b){
+    const r=(a-b)&0x1FF;
+    this.setN((r>>7)&1); this.setZ((r&255)===0); this.setC(!(r&0x100));
+  }
+  adc8(a,b){
+    const r=a+b+this.C;
+    this.setC(r>255);
+    this.setH(((a&0xF)+(b&0xF)+this.C)>0xF);
+    this.setV(!((a^b)&0x80)&&!!((a^r)&0x80));
+    return this.nz(r);
+  }
+  sbc8(a,b){
+    const r=a-b-(1-this.C);
+    this.setC(r>=0);
+    this.setH(((a&0xF)-(b&0xF)-(1-this.C))>=0);
+    this.setV(!!((a^b)&0x80)&&!!((a^r)&0x80));
+    return this.nz(r&255);
+  }
+
+  step(){
+    if(this.halted) return;
+    const op=this.fc();
+    let dp,addr,rel,v,lo,hi;
+    switch(op){
+      case 0x00: break; // NOP
+      // ── MOV A ──
+      case 0xE8: this.A=this.nz(this.fc()); break;
+      case 0xE4: this.A=this.nz(this.rdp(this.fc())); break;
+      case 0xF4: dp=this.fc(); this.A=this.nz(this.rdp((dp+this.X)&255)); break;
+      case 0xE5: addr=this.fw(); this.A=this.nz(this.rd(addr)); break;
+      case 0xF5: addr=this.fw(); this.A=this.nz(this.rd((addr+this.X)&0xFFFF)); break;
+      case 0xF6: addr=this.fw(); this.A=this.nz(this.rd((addr+this.Y)&0xFFFF)); break;
+      case 0xE6: this.A=this.nz(this.rd(this.dpA(this.X))); break;
+      case 0xBF: v=this.dpA(this.X); this.A=this.nz(this.rd(v)); this.X=(this.X+1)&255; break;
+      case 0xE7: dp=this.fc(); addr=this.rdp(dp)|(this.rdp((dp+1)&255)<<8); this.A=this.nz(this.rd((addr+this.X)&0xFFFF)); break;
+      case 0xF7: dp=this.fc(); addr=this.rdp(dp)|(this.rdp((dp+1)&255)<<8); this.A=this.nz(this.rd((addr+this.Y)&0xFFFF)); break;
+      case 0x7D: this.A=this.nz(this.X); break;
+      case 0xDD: this.A=this.nz(this.Y); break;
+      // ── MOV X ──
+      case 0xCD: this.X=this.nz(this.fc()); break;
+      case 0x5D: this.X=this.nz(this.A); break;
+      case 0xF8: this.X=this.nz(this.rdp(this.fc())); break;
+      case 0xE9: addr=this.fw(); this.X=this.nz(this.rd(addr)); break;
+      case 0x9D: this.X=this.nz(this.SP); break;
+      // ── MOV Y ──
+      case 0x8D: this.Y=this.nz(this.fc()); break;
+      case 0xFD: this.Y=this.nz(this.A); break;
+      case 0xEB: this.Y=this.nz(this.rdp(this.fc())); break;
+      case 0xEC: addr=this.fw(); this.Y=this.nz(this.rd(addr)); break;
+      // ── MOV SP ──
+      case 0xBD: this.SP=this.X; break;
+      // ── MOV to memory ──
+      case 0xC4: this.wdp(this.fc(),this.A); break;
+      case 0xD4: dp=this.fc(); this.wdp((dp+this.X)&255,this.A); break;
+      case 0xC5: addr=this.fw(); this.wr(addr,this.A); break;
+      case 0xD5: addr=this.fw(); this.wr((addr+this.X)&0xFFFF,this.A); break;
+      case 0xD6: addr=this.fw(); this.wr((addr+this.Y)&0xFFFF,this.A); break;
+      case 0xC6: this.wr(this.dpA(this.X),this.A); break;
+      case 0xC7: dp=this.fc(); addr=this.rdp(dp)|(this.rdp((dp+1)&255)<<8); this.wr((addr+this.X)&0xFFFF,this.A); break;
+      case 0xD7: dp=this.fc(); addr=this.rdp(dp)|(this.rdp((dp+1)&255)<<8); this.wr((addr+this.Y)&0xFFFF,this.A); break;
+      case 0xAF: this.wr(this.dpA(this.X),this.A); this.X=(this.X+1)&255; break;
+      case 0xD8: this.wdp(this.fc(),this.X); break;
+      case 0xDB: dp=this.fc(); this.wdp((dp+this.Y)&255,this.X); break;
+      case 0xC9: addr=this.fw(); this.wr(addr,this.X); break;
+      case 0xCB: this.wdp(this.fc(),this.Y); break;
+      case 0xCC: addr=this.fw(); this.wr(addr,this.Y); break;
+      case 0x8F: { const im=this.fc(); dp=this.fc(); this.wdp(dp,im); break; }
+      case 0xFA: { const src=this.fc(),dst=this.fc(); this.wdp(dst,this.rdp(src)); break; }
+      // ── AND ──
+      case 0x28: this.A=this.nz(this.A&this.fc()); break;
+      case 0x24: this.A=this.nz(this.A&this.rdp(this.fc())); break;
+      case 0x34: dp=this.fc(); this.A=this.nz(this.A&this.rdp((dp+this.X)&255)); break;
+      case 0x25: addr=this.fw(); this.A=this.nz(this.A&this.rd(addr)); break;
+      case 0x35: addr=this.fw(); this.A=this.nz(this.A&this.rd((addr+this.X)&0xFFFF)); break;
+      case 0x38: { const im=this.fc(); dp=this.fc(); this.wdp(dp,this.nz(this.rdp(dp)&im)); break; }
+      case 0x29: { const s=this.fc(),d=this.fc(); this.wdp(d,this.nz(this.rdp(d)&this.rdp(s))); break; }
+      // ── OR ──
+      case 0x08: this.A=this.nz(this.A|this.fc()); break;
+      case 0x04: this.A=this.nz(this.A|this.rdp(this.fc())); break;
+      case 0x14: dp=this.fc(); this.A=this.nz(this.A|this.rdp((dp+this.X)&255)); break;
+      case 0x05: addr=this.fw(); this.A=this.nz(this.A|this.rd(addr)); break;
+      case 0x18: { const im=this.fc(); dp=this.fc(); this.wdp(dp,this.nz(this.rdp(dp)|im)); break; }
+      case 0x09: { const s=this.fc(),d=this.fc(); this.wdp(d,this.nz(this.rdp(d)|this.rdp(s))); break; }
+      // ── EOR ──
+      case 0x48: this.A=this.nz(this.A^this.fc()); break;
+      case 0x44: this.A=this.nz(this.A^this.rdp(this.fc())); break;
+      case 0x45: addr=this.fw(); this.A=this.nz(this.A^this.rd(addr)); break;
+      case 0x58: { const im=this.fc(); dp=this.fc(); this.wdp(dp,this.nz(this.rdp(dp)^im)); break; }
+      case 0x49: { const s=this.fc(),d=this.fc(); this.wdp(d,this.nz(this.rdp(d)^this.rdp(s))); break; }
+      // ── CMP ──
+      case 0x68: this.cmp8(this.A,this.fc()); break;
+      case 0x64: this.cmp8(this.A,this.rdp(this.fc())); break;
+      case 0x74: dp=this.fc(); this.cmp8(this.A,this.rdp((dp+this.X)&255)); break;
+      case 0x65: addr=this.fw(); this.cmp8(this.A,this.rd(addr)); break;
+      case 0x75: addr=this.fw(); this.cmp8(this.A,this.rd((addr+this.X)&0xFFFF)); break;
+      case 0xC8: this.cmp8(this.X,this.fc()); break;
+      case 0x3E: this.cmp8(this.X,this.rdp(this.fc())); break;
+      case 0xAD: this.cmp8(this.Y,this.fc()); break;
+      case 0x7E: this.cmp8(this.Y,this.rdp(this.fc())); break;
+      case 0x78: { const im=this.fc(); dp=this.fc(); this.cmp8(this.rdp(dp),im); break; }
+      case 0x69: { const s=this.fc(),d=this.fc(); this.cmp8(this.rdp(d),this.rdp(s)); break; }
+      // ── ADC ──
+      case 0x88: this.A=this.adc8(this.A,this.fc()); break;
+      case 0x84: this.A=this.adc8(this.A,this.rdp(this.fc())); break;
+      case 0x94: dp=this.fc(); this.A=this.adc8(this.A,this.rdp((dp+this.X)&255)); break;
+      case 0x85: addr=this.fw(); this.A=this.adc8(this.A,this.rd(addr)); break;
+      case 0x98: { const im=this.fc(); dp=this.fc(); this.wdp(dp,this.adc8(this.rdp(dp),im)); break; }
+      case 0x89: { const s=this.fc(),d=this.fc(); this.wdp(d,this.adc8(this.rdp(d),this.rdp(s))); break; }
+      // ── SBC ──
+      case 0xA8: this.A=this.sbc8(this.A,this.fc()); break;
+      case 0xA4: this.A=this.sbc8(this.A,this.rdp(this.fc())); break;
+      case 0xA5: addr=this.fw(); this.A=this.sbc8(this.A,this.rd(addr)); break;
+      case 0xB8: { const im=this.fc(); dp=this.fc(); this.wdp(dp,this.sbc8(this.rdp(dp),im)); break; }
+      case 0xA9: { const s=this.fc(),d=this.fc(); this.wdp(d,this.sbc8(this.rdp(d),this.rdp(s))); break; }
+      // ── ASL ──
+      case 0x1C: { const c=this.A>>7; this.A=this.nz((this.A<<1)&255); this.setC(c); break; }
+      case 0x0B: { dp=this.fc(); v=this.rdp(dp); this.wdp(dp,this.nz((v<<1)&255)); this.setC(v>>7); break; }
+      case 0x0C: { addr=this.fw(); v=this.rd(addr); this.wr(addr,this.nz((v<<1)&255)); this.setC(v>>7); break; }
+      // ── LSR ──
+      case 0x5C: { const c=this.A&1; this.A=this.nz(this.A>>1); this.setC(c); break; }
+      case 0x4B: { dp=this.fc(); v=this.rdp(dp); this.wdp(dp,this.nz(v>>1)); this.setC(v&1); break; }
+      case 0x4C: { addr=this.fw(); v=this.rd(addr); this.wr(addr,this.nz(v>>1)); this.setC(v&1); break; }
+      // ── ROL ──
+      case 0x3C: { const c=this.A>>7; this.A=this.nz(((this.A<<1)|this.C)&255); this.setC(c); break; }
+      case 0x2B: { dp=this.fc(); v=this.rdp(dp); this.wdp(dp,this.nz(((v<<1)|this.C)&255)); this.setC(v>>7); break; }
+      // ── ROR ──
+      case 0x7C: { const c=this.A&1; this.A=this.nz(((this.C<<7)|(this.A>>1))&255); this.setC(c); break; }
+      case 0x6B: { dp=this.fc(); v=this.rdp(dp); this.wdp(dp,this.nz(((this.C<<7)|(v>>1))&255)); this.setC(v&1); break; }
+      // ── INC/DEC ──
+      case 0xBC: this.A=this.nz((this.A+1)&255); break;
+      case 0x3D: this.X=this.nz((this.X+1)&255); break;
+      case 0xFC: this.Y=this.nz((this.Y+1)&255); break;
+      case 0xAB: dp=this.fc(); this.wdp(dp,this.nz((this.rdp(dp)+1)&255)); break;
+      case 0xAC: addr=this.fw(); this.wr(addr,this.nz((this.rd(addr)+1)&255)); break;
+      case 0x9C: this.A=this.nz((this.A-1+256)&255); break;
+      case 0x1D: this.X=this.nz((this.X-1+256)&255); break;
+      case 0xDC: this.Y=this.nz((this.Y-1+256)&255); break;
+      case 0x8B: dp=this.fc(); this.wdp(dp,this.nz((this.rdp(dp)-1+256)&255)); break;
+      case 0x8C: addr=this.fw(); this.wr(addr,this.nz((this.rd(addr)-1+256)&255)); break;
+      case 0xBB: dp=this.fc(); this.wdp((dp+this.X)&255,this.nz((this.rdp((dp+this.X)&255)+1)&255)); break;
+      case 0x9B: dp=this.fc(); this.wdp((dp+this.X)&255,this.nz((this.rdp((dp+this.X)&255)-1+256)&255)); break;
+      // ── INCW/DECW (16-bit) ──
+      case 0x3A: { dp=this.fc(); let w=(this.rdp(dp)|(this.rdp((dp+1)&255)<<8)); w=(w+1)&0xFFFF; this.wdp(dp,w&255); this.wdp((dp+1)&255,w>>8); this.setZ(w===0); this.setN(w>>15); break; }
+      case 0x1A: { dp=this.fc(); let w=(this.rdp(dp)|(this.rdp((dp+1)&255)<<8)); w=(w-1+0x10000)&0xFFFF; this.wdp(dp,w&255); this.wdp((dp+1)&255,w>>8); this.setZ(w===0); this.setN(w>>15); break; }
+      // ── Flags ──
+      case 0x60: this.setC(0); break;
+      case 0x80: this.setC(1); break;
+      case 0xED: this.setC(this.C^1); break;
+      case 0x20: this.PSW&=~0x20; break;
+      case 0x40: this.PSW|= 0x20; break;
+      case 0xE0: this.setV(0); break;
+      case 0xA0: this.PSW|= 0x04; break;
+      case 0xC0: this.PSW&=~0x04; break;
+      // ── Branches ──
+      case 0x10: rel=this.fc(); if(!this.N) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      case 0x30: rel=this.fc(); if( this.N) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      case 0x50: rel=this.fc(); if(!this.V) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      case 0x70: rel=this.fc(); if( this.V) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      case 0x90: rel=this.fc(); if(!this.C) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      case 0xB0: rel=this.fc(); if( this.C) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      case 0xD0: rel=this.fc(); if(!this.Z) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      case 0xF0: rel=this.fc(); if( this.Z) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      case 0x2F: rel=this.fc(); this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      // ── CALL / RET ──
+      case 0x3F: addr=this.fw(); this.push(this.PC>>8); this.push(this.PC&255); this.PC=addr; break;
+      case 0x6F: lo=this.pop(); hi=this.pop(); this.PC=(hi<<8)|lo; break;
+      case 0x7F: this.PSW=this.pop(); lo=this.pop(); hi=this.pop(); this.PC=(hi<<8)|lo; break;
+      // ── JMP ──
+      case 0x5F: this.PC=this.fw(); break;
+      case 0x1F: addr=this.fw(); this.PC=this.rd((addr+this.X)&0xFFFF)|(this.rd((addr+this.X+1)&0xFFFF)<<8); break;
+      // ── PUSH / POP ──
+      case 0x2D: this.push(this.A); break;
+      case 0x4D: this.push(this.X); break;
+      case 0x6D: this.push(this.Y); break;
+      case 0x0D: this.push(this.PSW); break;
+      case 0xAE: this.A  =this.pop(); break;
+      case 0xCE: this.X  =this.pop(); break;
+      case 0xEE: this.Y  =this.pop(); break;
+      case 0x8E: this.PSW=this.pop(); break;
+      // ── DBNZ ──
+      case 0xFE: rel=this.fc(); this.Y=(this.Y-1+256)&255; if(this.Y) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      case 0x6E: dp=this.fc(); rel=this.fc(); v=(this.rdp(dp)-1+256)&255; this.wdp(dp,v); if(v) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      // ── XCN / MUL / DIV ──
+      case 0x9F: this.A=this.nz(((this.A&0xF)<<4)|((this.A>>4)&0xF)); break;
+      case 0xCF: { const r=this.Y*this.A; this.A=r&255; this.Y=(r>>8)&255; this.setN(this.Y&0x80); this.setZ(this.Y===0); break; }
+      case 0x9E: {
+        if(!this.X){ this.A=0xFF; this.Y=0; this.setV(1); }
+        else { const ya=(this.Y<<8)|this.A; this.A=Math.floor(ya/this.X)&255; this.Y=(ya%this.X)&255; this.setV(Math.floor(ya/this.X)>255); }
+        this.setN(this.A&0x80); this.setZ(this.A===0); break;
+      }
+      // ── SET1 / CLR1 ──
+      case 0x02:case 0x22:case 0x42:case 0x62:case 0x82:case 0xA2:case 0xC2:case 0xE2:
+        dp=this.fc(); this.wdp(dp,this.rdp(dp)|(1<<((op>>5)&7))); break;
+      case 0x12:case 0x32:case 0x52:case 0x72:case 0x92:case 0xB2:case 0xD2:case 0xF2:
+        dp=this.fc(); this.wdp(dp,this.rdp(dp)&~(1<<((op>>5)&7))); break;
+      // ── BBS / BBC ──
+      case 0x03:case 0x23:case 0x43:case 0x63:case 0x83:case 0xA3:case 0xC3:case 0xE3:
+        dp=this.fc(); rel=this.fc(); if( this.rdp(dp)&(1<<((op>>5)&7))) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      case 0x13:case 0x33:case 0x53:case 0x73:case 0x93:case 0xB3:case 0xD3:case 0xF3:
+        dp=this.fc(); rel=this.fc(); if(!(this.rdp(dp)&(1<<((op>>5)&7)))) this.PC=(this.PC+this.sb(rel))&0xFFFF; break;
+      // ── TCLR1 / TSET1 ──
+      case 0x4E: addr=this.fw(); v=this.rd(addr); this.setN((this.A-v)&0x80?1:0); this.setZ((this.A-v)===0); this.wr(addr,v&~this.A); break;
+      case 0x0E: addr=this.fw(); v=this.rd(addr); this.setN((this.A-v)&0x80?1:0); this.setZ((this.A-v)===0); this.wr(addr,v|this.A); break;
+      // ── DAA / DAS ──
+      case 0xDF:
+        if(this.C||(this.A>0x99)){ this.A=(this.A+0x60)&255; this.setC(1); }
+        if(this.H||((this.A&0xF)>9)){ this.A=(this.A+0x06)&255; }
+        this.nz(this.A); break;
+      case 0xBE:
+        if(!this.C||(this.A>0x99)){ this.A=(this.A-0x60+256)&255; this.setC(0); }
+        if(!this.H||((this.A&0xF)>9)){ this.A=(this.A-0x06+256)&255; }
+        this.nz(this.A); break;
+
+      default:
+        this.halted  = true;
+        this.haltMsg = `不明なオペコード $${op.toString(16).toUpperCase().padStart(2,'0')} @ PC=$${((this.PC-1)&0xFFFF).toString(16).toUpperCase().padStart(4,'0')}`;
+        this.PC = (this.PC-1)&0xFFFF;
+        return;
+    }
+    this.cycles++;
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+//  UI
+// ════════════════════════════════════════════════════════════
+const asm = new Assembler();
+const cpu = new SPC700();
+let assembled = false;
+let running   = false;
+let raf       = null;
+let stepsPerFrame = 200;
+
+const h2 = n => (n&255).toString(16).toUpperCase().padStart(2,'0');
+const h4 = n => (n&0xFFFF).toString(16).toUpperCase().padStart(4,'0');
+
+// ── log ──
+function log(msg, cls='inf'){
+  const el = document.createElement('div');
+  el.className = `le ${cls}`;
+  el.textContent = msg;
+  const p = document.getElementById('logPane');
+  p.appendChild(el);
+  p.scrollTop = p.scrollHeight;
+  if (p.children.length > 200) p.removeChild(p.firstChild);
+}
+
+// ── build port table ──
+function buildPortTable(){
+  const tbl = document.getElementById('portTable');
+  tbl.innerHTML = '';
+  const names = ['PORT0 ($F4)','PORT1 ($F5)','PORT2 ($F6)','PORT3 ($F7)'];
+  for(let i=0;i<4;i++){
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="port-lbl">${names[i]}</td>
+      <td><input class="port-in-field" id="pi${i}" value="$00" title="PC→SPC: PC側が書く値"></td>
+      <td class="port-arrow">→</td>
+      <td><span class="port-out-val" id="po${i}">$00</span> <span style="color:var(--fg2);font-size:10px">SPC→PC</span></td>
+    `;
+    tbl.appendChild(tr);
+    tr.querySelector(`#pi${i}`).addEventListener('change', e=>{
+      const raw = e.target.value.replace(/^\$/,'');
+      const v   = parseInt(raw,16);
+      if(!isNaN(v)) cpu.portIn[i]=v&255;
+      e.target.value = `$${h2(cpu.portIn[i])}`;
+    });
+  }
+}
+
+// ── build DSP grid ──
+function buildDSPGrid(){
+  const grid = document.getElementById('dspGrid');
+  grid.innerHTML = '';
+  // col offsets names
+  const colN = ['VOLL','VOLR','PTCHL','PTCHH','SRCN','ADR1','ADR2','GAIN','','','','','VOL*','','',''];
+  const glbl = {0x0C:'MVOLL',0x1C:'MVOLR',0x2C:'EVOLL',0x3C:'EVOLR',
+                0x4C:'KON',  0x4D:'EON',  0x5C:'KOF',  0x5D:'DIR',
+                0x6C:'FLG',  0x7C:'ESA',  0x7D:'EDL'};
+  // header
+  const corner = document.createElement('div');
+  corner.className='dc hdr'; corner.textContent='V\\+';
+  grid.appendChild(corner);
+  for(let c=0;c<16;c++){
+    const h=document.createElement('div');
+    h.className='dc hdr voicehdr';
+    h.textContent='+'+c.toString(16).toUpperCase();
+    grid.appendChild(h);
+  }
+  // rows
+  for(let r=0;r<8;r++){
+    const rl=document.createElement('div');
+    rl.className='dc rlbl'; rl.textContent='$'+h2(r*16);
+    grid.appendChild(rl);
+    for(let c=0;c<16;c++){
+      const idx=r*16+c;
+      const cell=document.createElement('div');
+      cell.className='dc'; cell.id=`dsp${idx}`;
+      let tip = `[$${h2(idx)}]`;
+      if(c<8) tip+=` V${r}:${colN[c]}`;
+      else if(idx in glbl) tip+=` ${glbl[idx]}`;
+      cell.title=tip;
+      grid.appendChild(cell);
+    }
+  }
+}
+
+// ── refresh UI ──
+const HEX256 = Array.from({length:256}, (_,i)=>i.toString(16).toUpperCase().padStart(2,'0'));
+let memCells  = null;   // span elements indexed by address
+let ascCells  = null;   // span elements indexed by row (addr>>4)
+let prevRam   = null;   // Uint8Array snapshot for diff-based refresh
+let prevMemPC = -1;
+
+// ════════════════════════════════════════════════════════════
+//  SOURCE VIEW
+// ════════════════════════════════════════════════════════════
+const breakpoints   = new Set(); // line-number → srcView BP
+const pcBreakpoints = new Set(); // PC address  → mlView BP
+let srcLineEls = [];
+let prevHL = -1;
+
+function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function span(cls,s){ return `<span class="${cls}">${esc(s)}</span>`; }
+
+function colorOperands(raw){
+  return esc(raw).replace(/(#\$[0-9A-Fa-f]+|#[0-9]+)/g, m=>`<span class="sn">${m}</span>`);
+}
+
+function syntaxHL(raw){
+  const ci = raw.indexOf(';');
+  const code = ci >= 0 ? raw.slice(0, ci) : raw;
+  const cmt  = ci >= 0 ? raw.slice(ci) : '';
+  const trimCode = code.trim();
+  let out = '';
+  if(!trimCode){
+    out = esc(code);
+  } else if(trimCode.startsWith('.')){
+    const m = code.match(/^(\s*)(\.[a-zA-Z_]+)(.*)/s);
+    out = m ? esc(m[1])+span('sd',m[2])+esc(m[3]) : span('sd',code);
+  } else if(/^[A-Za-z_]\w*:/.test(trimCode)){
+    const m = code.match(/^(\s*)([A-Za-z_]\w*:)(.*)/s);
+    if(m){
+      out = esc(m[1])+span('sl',m[2]);
+      const m2 = m[3].match(/^(\s*)([A-Za-z!]+)(.*)/s);
+      out += m2 ? esc(m2[1])+span('si',m2[2])+colorOperands(m2[3]) : esc(m[3]);
+    } else { out = esc(code); }
+  } else {
+    const m = code.match(/^(\s*)([A-Za-z!]+)(.*)/s);
+    out = m ? esc(m[1])+span('si',m[2])+colorOperands(m[3]) : esc(code);
+  }
+  return out + (cmt ? span('sc',cmt) : '');
+}
+
+function buildSourceView(src){
+  const lines = src.split('\n');
+  const scroll = document.getElementById('srcScroll');
+  scroll.innerHTML = '';
+  srcLineEls = [];
+  for(let i=0;i<lines.length;i++){
+    const div = document.createElement('div');
+    div.className = 'src-line';
+    div.id = `sl${i}`;
+    if(breakpoints.has(i)) div.classList.add('bp');
+
+    const ln = document.createElement('span');
+    ln.className = 'src-ln' + (breakpoints.has(i)?' bp-mark':'');
+    ln.textContent = String(i+1).padStart(4,' ');
+    ln.title = 'クリックでブレークポイント';
+    ln.addEventListener('click', ()=>toggleBreakpoint(i));
+
+    const addr = document.createElement('span');
+    addr.className = 'src-addr';
+    const a = asm.addrMap ? asm.addrMap[i] : undefined;
+    addr.textContent = a !== undefined ? `$${h4(a)}` : '      ';
+
+    const txt = document.createElement('span');
+    txt.className = 'src-txt';
+    txt.innerHTML = syntaxHL(lines[i]);
+
+    div.appendChild(ln);
+    div.appendChild(addr);
+    div.appendChild(txt);
+    scroll.appendChild(div);
+    srcLineEls.push(div);
+  }
+  prevHL = -1;
+}
+
+function highlightCurrentLine(){
+  const li = asm.lineMap[cpu.PC];
+  if(prevHL >= 0 && srcLineEls[prevHL]){
+    srcLineEls[prevHL].classList.remove('current');
+  }
+  if(li !== undefined && srcLineEls[li]){
+    srcLineEls[li].classList.add('current');
+    srcLineEls[li].scrollIntoView({block:'nearest', behavior:'smooth'});
+    prevHL = li;
+    document.getElementById('edStat').textContent = `行 ${li+1}  $${h4(cpu.PC)}`;
+  } else {
+    document.getElementById('edStat').textContent = `$${h4(cpu.PC)}`;
+  }
+}
+
+function toggleBreakpoint(li){
+  const el = srcLineEls[li];
+  const ln = el ? el.querySelector('.src-ln') : null;
+  if(breakpoints.has(li)){
+    breakpoints.delete(li);
+    el && el.classList.remove('bp');
+    ln && ln.classList.remove('bp-mark');
+  } else {
+    breakpoints.add(li);
+    el && el.classList.add('bp');
+    ln && ln.classList.add('bp-mark');
+  }
+}
+
+function showSourceView(show){
+  document.getElementById('srcView').style.display  = show ? 'flex' : 'none';
+  document.getElementById('editView').style.display = show ? 'none' : 'flex';
+  document.getElementById('btnEditToggle').textContent = show ? '編集' : 'ソース';
+}
+
+// ════════════════════════════════════════════════════════════
+//  PROTOCOL TRACE
+// ════════════════════════════════════════════════════════════
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function midiNoteName(n){ return NOTE_NAMES[n%12] + (Math.floor(n/12)-1); }
+
+function updateProtoPreview(){
+  const note  = Math.max(0, Math.min(127, parseInt(document.getElementById('pNote').value)||0));
+  const voice = Math.max(0, Math.min(7,   parseInt(document.getElementById('pVoice').value)||0));
+  const srcn  = Math.max(0, Math.min(31,  parseInt(document.getElementById('pSrcn').value)||0));
+  document.getElementById('pNoteName').textContent = midiNoteName(note);
+  document.getElementById('pPort3').textContent = `$${h2((voice & 0x07) | ((srcn & 0x1F) << 3))}`;
+}
+
+function ptLog(cls, msg){
+  const div = document.createElement('div');
+  div.className = `pt ${cls}`;
+  div.textContent = msg;
+  const t = document.getElementById('protoTrace');
+  t.appendChild(div);
+  t.scrollTop = t.scrollHeight;
+}
+function ptSep(label){
+  const line = '─'.repeat(Math.max(0, 48 - label.length));
+  ptLog('tc', `── ${label} ${line}`);
+}
+
+function sendMidiCommand(cmd){
+  if(!assembled){ log('先にアセンブルしてください', 'err'); return; }
+  stopRun();
+  const note  = Math.max(0, Math.min(127, parseInt(document.getElementById('pNote').value)||0));
+  const vel   = Math.max(1, Math.min(127, parseInt(document.getElementById('pVel').value)||100));
+  const voice = Math.max(0, Math.min(7,   parseInt(document.getElementById('pVoice').value)||0));
+  const srcn  = Math.max(0, Math.min(31,  parseInt(document.getElementById('pSrcn').value)||0));
+  const port3 = (voice & 0x07) | ((srcn & 0x1F) << 3);
+  const isOn  = cmd === 0x01;
+
+  ptSep(isOn ? 'Note ON 送信' : 'Note OFF 送信');
+
+  // ① C++ (Spc700Loader.cpp) がシリアルへ送信
+  ptLog('tc', '① C++ (sendNoteOn/Off) → Arduino シリアル 115200bps:');
+  ptLog('th', `   W3${h2(port3)}  PORT3 = $${h2(port3)}  (voice=${voice}, SRCN=${srcn})`);
+  ptLog('th', `   W2${h2(vel)}   PORT2 = $${h2(vel)}  (velocity)`);
+  ptLog('th', `   W1${h2(note)}   PORT1 = $${h2(note)}  (note=${midiNoteName(note)})`);
+  ptLog('th', `   W0${h2(cmd)}   PORT0 = $${h2(cmd)}  ← ${isOn?'CMD_NOTE_ON':'CMD_NOTE_OFF'} トリガー`);
+
+  // ② Arduino (loop/case 'W') がハードウェアピンを操作
+  ptLog('tc', '② Arduino (snesapu_arduino.ino case W) ピン操作:');
+  ptLog('ta', `   PA1=1,PA0=1 → addr=$2143  D[7:0]=$${h2(port3)}  /WR↓100μs↑`);
+  ptLog('ta', `   PA1=1,PA0=0 → addr=$2142  D[7:0]=$${h2(vel)}   /WR↓100μs↑`);
+  ptLog('ta', `   PA1=0,PA0=1 → addr=$2141  D[7:0]=$${h2(note)}   /WR↓100μs↑`);
+  ptLog('ta', `   PA1=0,PA0=0 → addr=$2140  D[7:0]=$${h2(cmd)}   /WR↓100μs↑  ← SPC700 が DIN0 を読む`);
+
+  // ③ SPC700 ポートに注入
+  cpu.portIn[3] = port3;
+  cpu.portIn[2] = vel;
+  cpu.portIn[1] = note;
+  cpu.portIn[0] = cmd;
+
+  // ③ SPC700 側の説明
+  ptLog('tc', '③ SPC700 (midi_driver.asm) 検出:');
+  ptLog('ts', `   main_loop: MOV A,$F4 → A=$${h2(cmd)} (≠$00) → ループ脱出`);
+  ptLog('ts', `   ZP_CMD=$${h2(cmd)}, ZP_NOTE=$${h2(note)}, ZP_VEL=$${h2(vel)}`);
+  ptLog('ts', `   ZP_VOICE=${voice}, ZP_SRCN=${srcn}  → ${isOn?'do_note_on → CALL note_on':'do_note_off → CALL note_off'}`);
+  ptLog('tc', '   ← [ステップ実行] か [ACK まで実行] で続きをたどれます');
+
+  refreshUI();
+  document.getElementById('btnRunAck').disabled  = false;
+  document.getElementById('btnClrPort').disabled = false;
+  document.getElementById('btnFullAuto').disabled = true; // 手動フロー中は全自動を無効化
+}
+
+function runToAck(){
+  if(!assembled) return;
+  const expected = cpu.portIn[0];
+  ptSep('ACK 待ち (SPC700 実行)');
+  ptLog('tc', `④ SPC700 が処理完了し DOUT0=$${h2(expected)} を返すまで自動実行:`);
+
+  const MAX = 500000;
+  let i = 0;
+  for(; i < MAX; i++){
+    if(cpu.halted) break;
+    cpu.step();
+    if(cpu.portOut[0] === expected) break;
+  }
+
+  if(cpu.portOut[0] === expected){
+    ptLog('ts', `   cmd_ack: MOV $F4,A → DOUT0=$${h2(cpu.portOut[0])}  (${i} ステップ)`);
+    ptLog('ta', `   Arduino: R0 → データバス読み取り = $${h2(cpu.portOut[0])}`);
+    ptLog('ta', `   Arduino→Serial: "R${h2(cpu.portOut[0])}" を PC へ返送`);
+    ptLog('th', `   C++ waitEcho: ACK $${h2(cpu.portOut[0])} 受信 ✓ → PORT0 クリアへ`);
+  } else {
+    ptLog('ts', `   タイムアウト: ${i} ステップ後も DOUT0=$${h2(cpu.portOut[0])} (期待値=$${h2(expected)})`);
+    ptLog('tc', `   HALTED=${cpu.halted}  PC=$${h4(cpu.PC)}`);
+  }
+  refreshUI();
+}
+
+function clearPort0(){
+  if(!assembled) return;
+  ptSep('PORT0 クリア');
+  ptLog('th', `⑤ C++ → W000  PORT0=$00 をシリアル送信 (クリア信号)`);
+  ptLog('ta', `   Arduino: PA1=0,PA0=0 → $2140  D[7:0]=$00  /WR↓100μs↑`);
+
+  cpu.portIn[0] = 0x00;
+
+  const mainLoopPC = asm.syms['main_loop'] ?? -1;
+  const MAX = 50000;
+  let i = 0;
+  for(; i < MAX; i++){
+    if(cpu.halted) break;
+    cpu.step();
+    if(cpu.PC === mainLoopPC) break;
+  }
+
+  ptLog('ts', `   cmd_wait_clear: MOV A,$F4 → A=$00 → ループ脱出`);
+  ptLog('ts', `   BRA main_loop → PC=$${h4(cpu.PC)}  次のコマンド待ち`);
+  ptLog('tk', '   ✓ コマンドサイクル完了');
+
+  document.getElementById('btnRunAck').disabled  = true;
+  document.getElementById('btnClrPort').disabled = true;
+  document.getElementById('btnFullAuto').disabled = false;
+  refreshUI();
+}
+
+function doInitHW(){
+  if(!assembled){ log('先にアセンブルしてください', 'err'); return; }
+  stopRun();
+
+  // CPU を entry point にリセット
+  cpu.ram.set(asm.rom);
+  cpu.PC  = asm.syms['main'] ?? 0x0200;
+  cpu.A=0; cpu.X=0; cpu.Y=0; cpu.SP=0xCF; cpu.PSW=0;
+  cpu.halted=false; cpu.cycles=0;
+  cpu.portIn.fill(0); cpu.portOut.fill(0); cpu.dsp.fill(0); cpu.dspAddr=0;
+  prevMemPC=-1;
+
+  document.getElementById('protoTrace').innerHTML='';
+  ptSep('InitHW + アップロード');
+
+  // ─ Phase 1: SHVC-SOUND リセット ─────────────────────────────
+  ptLog('tc','── Phase 1: SHVC-SOUND リセット ────────────────────────────');
+  ptLog('th','   C++ upload(): serial.sendReset() → Serial "I\\n" 送信');
+  ptLog('ta','   Arduino case \'I\': initAPU()');
+  ptLog('ta','     RESET=LOW  databus 全ピン OUTPUT, PORT bits ← $00');
+  ptLog('ta','     PA0=PA1=LOW  WR=HIGH  RD=HIGH');
+  ptLog('ta','     delay(10ms)');
+  ptLog('ta','     RESET=HIGH');
+  ptLog('ta','     DDRD &= ~0xFC; DDRB &= ~0x03  ← databus を INPUT に解放');
+  ptLog('ts','   SHVC-SOUND: 内蔵 IPL ROM ($FFC0-$FFFF) から起動');
+  ptLog('ts','   IPL ROM: DOUT0=$AA, DOUT1=$BB をポートへ出力してホスト待ち');
+  ptLog('th','   C++ upload(): sleep 800ms...');
+
+  // ─ Phase 2: $AA/$BB ブート確認 ──────────────────────────────
+  ptLog('tc','── Phase 2: IPL ROM ブート確認 ($AA/$BB) ───────────────────');
+  ptLog('th','   C++: aputRead(0) と aputRead(1) を最大 2秒ポーリング');
+  ptLog('ta','   Arduino: "R0\\n" → "R"+"AA" 返送   "R1\\n" → "R"+"BB" 返送');
+  ptLog('ts','   IPL ROM 応答確認 DOUT0=$AA, DOUT1=$BB');
+  ptLog('tk','   ✓ SHVC-SOUND ブート完了');
+
+  // ─ Phase 3: Stage 1 — memloader を $0006 へ転送 ─────────────
+  ptLog('tc','── Phase 3: Stage 1 — IPL ROM で memloader (84 bytes) を $0006 へ ─');
+  ptLog('th','   C++: DIN1=$01, DIN2=$06, DIN3=$00, DIN0=$CC (IPL $CC ハンドシェイク)');
+  ptLog('ta','   Arduino: W101 / W206 / W300 / W0CC');
+  ptLog('ts','   IPL ROM: DOUT0=$CC エコー → 書き込みアドレス=$0006 確定');
+  ptLog('th','   C++: memloader[0..83] を 1バイトずつエコー確認付きで転送');
+  ptLog('th','        DIN1=data[i],  DIN0=counter(0→83) → DOUT0==counter を確認');
+  ptLog('ta','   Arduino: (W1{data} / W0{cnt}) × 84 回');
+  ptLog('ts','   IPL ROM: SPC RAM $0006-$0057 に 84バイト書き込み');
+  ptLog('th','   C++: DIN1=$00, DIN2=$06, DIN3=$00, DIN0=(echo+2) ← 実行トリガー');
+  ptLog('ts','   SPC700: IPL ROM が $0006 へ JMP → memloader 実行開始');
+  ptLog('ts','   memloader 起動: タイマー設定 → DOUT0=$00 でホストへ通知');
+  ptLog('tk','   ✓ memloader 起動確認');
+
+  // ─ Phase 4: Stage 2 — DSP + RAM 全域転送 ────────────────────
+  ptLog('tc','── Phase 4: Stage 2 — 3バイトチャンク転送 ─────────────────');
+  ptLog('th','   [2a] DSP $00-$7F:       128 bytes →  43 チャンク');
+  ptLog('th','        DIN1=dsp[Y], DIN2=dsp[Y+1], DIN3=dsp[Y+2], DIN0=counter → ACK');
+  ptLog('ts','   memloader: Y++ずつ DSP[Y] ← DIN1/2/3 ($F2←Y, $F3←val)');
+  ptLog('th','   [2b] RAM $0100-$FFFF: 65280 bytes → 21760 チャンク');
+  ptLog('th','        DIN1,2,3=ram[i..i+2], DIN0=counter → ACK');
+  ptLog('ts','   memloader: *ptr++ ← DIN1/2/3  (ptr は $0100 から開始)');
+  ptLog('th','   [2c] RAM $00-$EF:       240 bytes →  80 チャンク  (bootcode が処理)');
+  ptLog('ts','   bootcode: [Y] ← DIN1/2/3  Y=$00→$EF');
+  ptLog('tc','   (合計 ~21,883 シリアルやりとり — 実機では数秒かかる)');
+  ptLog('th','   C++: ポート元値を復元: DIN0=ram[$F4], DIN1=ram[$F5] ...etc');
+  ptLog('ts','   bootcode: ポート一致確認 → DSP FLG/KON 復元 → CPU レジスター復元');
+  ptLog('ts','   bootcode: RETI → SPC700 が midi_driver.asm entry ($'+h4(cpu.PC)+') へ復帰');
+  ptLog('tk','   ✓ SPC RAM / DSP 転送完了');
+
+  // ─ Phase 5: midi_driver.asm 起動 — SPC700 実行 ──────────────
+  ptLog('tc','── Phase 5: midi_driver.asm 起動 ──────────────────────────');
+  ptLog('ts','   main: MOV X,#$CF → MOV SP,X → MOV CTRL,#$00  (割り込み禁止)');
+  ptLog('ts','   dsp_init: FLG=$20(ミュート解除) KOF=$FF KON=$00 MVOLL/R=$7F DIR=$3C');
+  ptLog('ts','   voice_init_loop: 8ボイス × VOL L/R = $00');
+  ptLog('ts','   MOV $F4,#$CC  ← READY_SIGNAL をホストへ (DOUT0=$CC)');
+
+  // main: から main_loop: まで実際に実行
+  const mainLoopPC = asm.syms['main_loop'] ?? -1;
+  const MAX = 300000;
+  let steps = 0;
+  for(; steps < MAX; steps++){
+    if(cpu.halted) break;
+    cpu.step();
+    if(cpu.PC === mainLoopPC) break;
+  }
+
+  if(cpu.PC === mainLoopPC){
+    ptLog('ts', `   main_loop 到達: PC=$${h4(cpu.PC)}  (${steps} ステップ実行)`);
+    ptLog('ta', '   Arduino: R0 → $'+h2(cpu.portOut[0])+'  (DOUT0)');
+    if(cpu.portOut[0] === 0xCC){
+      ptLog('th', '   C++: aputRead(0)==$CC 確認 → upload() return ""');
+      ptLog('tk', '   ✓ 初期化完了 — SPC700 は main_loop でコマンド待ち');
+    } else {
+      ptLog('tc', `   DOUT0=$${h2(cpu.portOut[0])} (期待値 $CC — READY_SIGNAL)`);
+    }
+  } else {
+    ptLog('ts', `   main_loop 未到達 (${steps} ステップ後 PC=$${h4(cpu.PC)}, halted=${cpu.halted})`);
+  }
+
+  refreshUI();
+  ['btnNoteOn','btnNoteOff','btnFullAuto'].forEach(id=>document.getElementById(id).disabled=false);
+  ['btnRunAck','btnClrPort'].forEach(id=>document.getElementById(id).disabled=true);
+}
+
+function fullAutoNote(isOn){
+  if(!assembled){ log('先にアセンブルしてください', 'err'); return; }
+  sendMidiCommand(isOn ? 0x01 : 0x02);
+  runToAck();
+  clearPort0();
+}
+
+function refreshUI(){
+  // registers
+  document.getElementById('rA').textContent  = `$${h2(cpu.A)}`;
+  document.getElementById('dA').textContent  = cpu.A;
+  document.getElementById('rX').textContent  = `$${h2(cpu.X)}`;
+  document.getElementById('dX').textContent  = cpu.X;
+  document.getElementById('rY').textContent  = `$${h2(cpu.Y)}`;
+  document.getElementById('dY').textContent  = cpu.Y;
+  document.getElementById('rSP').textContent = `$${h2(cpu.SP)}`;
+  document.getElementById('dSP').textContent = cpu.SP;
+  document.getElementById('rPC').textContent = `$${h4(cpu.PC)}`;
+  document.getElementById('rPSW').textContent= `$${h2(cpu.PSW)}`;
+
+  // flags
+  const FLAG_DEF = [{n:'N',b:7},{n:'V',b:6},{n:'P',b:5},{n:'B',b:4},{n:'H',b:3},{n:'I',b:2},{n:'Z',b:1},{n:'C',b:0}];
+  const frow = document.getElementById('flagsRow');
+  frow.innerHTML='';
+  for(const f of FLAG_DEF){
+    const on=(cpu.PSW>>f.b)&1;
+    const box=document.createElement('div'); box.className='flag';
+    box.title={N:'Negative',V:'Overflow',P:'Direct Page',B:'Break',H:'Half Carry',I:'Interrupt',Z:'Zero',C:'Carry'}[f.n];
+    box.innerHTML=`<span class="fn">${f.n}</span><span class="fv ${on?'on':'off'}">${on}</span>`;
+    frow.appendChild(box);
+  }
+
+  // ports
+  for(let i=0;i<4;i++){
+    const fi=document.getElementById(`pi${i}`);
+    if(fi&&document.activeElement!==fi) fi.value=`$${h2(cpu.portIn[i])}`;
+    const fo=document.getElementById(`po${i}`);
+    if(fo) fo.textContent=`$${h2(cpu.portOut[i])}`;
+  }
+
+  // DSP
+  document.getElementById('dspAddrLbl').textContent=`$${h2(cpu.dspAddr&0x7F)}`;
+  for(let i=0;i<128;i++){
+    const el=document.getElementById(`dsp${i}`);
+    if(!el) continue;
+    const v=cpu.dsp[i];
+    el.textContent=h2(v);
+    el.style.color=v?'var(--yellow)':'var(--border)';
+    el.className='dc'+(i===(cpu.dspAddr&0x7F)?' active-reg':'');
+  }
+
+  // memory
+  refreshMemory();
+
+  // status bar
+  document.getElementById('stCyc').textContent  = `Cycles: ${cpu.cycles}`;
+  document.getElementById('stPC').textContent   = `PC: $${h4(cpu.PC)}`;
+  document.getElementById('stState').textContent= cpu.halted?`停止 — ${cpu.haltMsg}`:running?'実行中':'一時停止';
+
+  // source / ML view highlight
+  highlightMLLine();
+  highlightCurrentLine();
+}
+
+// SPC700 ハードウェアレジスター ($F0-$FF) の名称と説明
+const HW_REG = {
+  0xF0:['TEST',    'テストモード (通常 $0A)'],
+  0xF1:['CONTROL', 'IPL_ROM[7] | PORTS_CLR[4:5] | TIMER2[2] | TIMER1[1] | TIMER0[0]'],
+  0xF2:['DSPADDR', 'DSP レジスターアドレス'],
+  0xF3:['DSPDATA', 'DSP レジスターデータ (DSPADDR 参照先)'],
+  0xF4:['PORT0',   'メモリー表示=SPC700が書いた値(DOUT0)。CPU読みはpotIn[0](SNES→SPC)'],
+  0xF5:['PORT1',   'メモリー表示=SPC700が書いた値(DOUT1)。CPU読みはportIn[1](SNES→SPC)'],
+  0xF6:['PORT2',   'メモリー表示=SPC700が書いた値(DOUT2)。CPU読みはportIn[2](SNES→SPC)'],
+  0xF7:['PORT3',   'メモリー表示=SPC700が書いた値(DOUT3)。CPU読みはportIn[3](SNES→SPC)'],
+  0xF8:['PORT4',   '通常 RAM (一部実装で DIN4/DOUT4)'],
+  0xF9:['PORT5',   '通常 RAM (一部実装で DIN5/DOUT5)'],
+  0xFA:['TM0',     'タイマー0 リロード値'],
+  0xFB:['TM1',     'タイマー1 リロード値'],
+  0xFC:['TM2',     'タイマー2 リロード値'],
+  0xFD:['CT0',     'タイマー0 カウンター (読み取り専用・読むとクリア)'],
+  0xFE:['CT1',     'タイマー1 カウンター (読み取り専用)'],
+  0xFF:['CT2',     'タイマー2 カウンター (読み取り専用)'],
+};
+
+// 各行 (16byte 単位) の領域情報
+// [color, tag, label (セパレーター見出し)]
+const MEM_REGIONS = [
+  [0x0000, '#89dceb', 'DP',  '── Direct Page  $0000-$00EF  — 変数・ワーク領域 (ダイレクトアドレッシング高速アクセス)'],
+  [0x00F0, '#f38ba8', 'HW',  '── Hardware Registers  $00F0-$00FF  — TEST / CTRL / DSP / PORT0-3 / TIMER'],
+  [0x0100, '#a6e3a1', 'STK', '── Stack  $0100-$01FF  — PUSH/POP SP=8bit オフセット'],
+  [0x0200, '#cba6f7', 'PRG', '── Program RAM  $0200-$FFBF  — ドライバーコード・サンプルデータ'],
+  [0xFFC0, '#fab387', 'IPL', '── IPL ROM  $FFC0-$FFFF  — 起動 ROM (64B, CONTROL[7]=0 で有効)'],
+];
+
+function memRegionFor(addr){
+  let cur = MEM_REGIONS[0];
+  for(const r of MEM_REGIONS){ if(addr >= r[0]) cur = r; else break; }
+  return cur;
+}
+
+function initMemoryDump(){
+  const dump = document.getElementById('memDump');
+  dump.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  memCells = new Array(0x10000);
+  ascCells  = new Array(0x1000);   // 4096 rows (0x10000 / 16)
+  const COLS = 16;
+
+  const sepSet = new Set(MEM_REGIONS.map(r=>r[0]));
+
+  for(let a = 0; a < 0x10000; a += COLS){
+    // 領域セパレーター
+    if(sepSet.has(a)){
+      const [,color,,label] = MEM_REGIONS.find(r=>r[0]===a);
+      const sep = document.createElement('div');
+      sep.className = 'mem-sep';
+      sep.style.color = color;
+      sep.textContent = label;
+      frag.appendChild(sep);
+    }
+
+    const [,rColor,rTag] = memRegionFor(a);
+    const row = document.createElement('div');
+    row.className = 'mem-row';
+    row.id = `mr${HEX256[a>>8]}${HEX256[a&0xFF]}`;
+
+    // 領域バッジ
+    const rgnEl = document.createElement('span');
+    rgnEl.className = 'mem-rgn';
+    rgnEl.style.color = rColor;
+    rgnEl.style.border = `1px solid ${rColor}`;
+    rgnEl.textContent = rTag;
+    row.appendChild(rgnEl);
+
+    const addrEl = document.createElement('span');
+    addrEl.className = 'mem-addr';
+    addrEl.textContent = HEX256[a>>8]+HEX256[a&0xFF];
+    row.appendChild(addrEl);
+
+    const hexEl = document.createElement('div');
+    hexEl.className = 'mem-hex';
+    let asc = '';
+    for(let c = 0; c < COLS; c++){
+      const addr = a + c;
+      const v = cpu.ram[addr];
+      const s = document.createElement('span');
+      s.className = 'mb ' + (v ? 'nz' : 'zz');
+      s.textContent = HEX256[v];
+      // ハードウェアレジスターは詳細な tooltip
+      if(HW_REG[addr]){
+        s.title = `$${h4(addr)}  ${HW_REG[addr][0]} — ${HW_REG[addr][1]}`;
+      } else {
+        // SPC ファイルヘッダーの CPU レジスター保存領域 (ファイル offset $0025-$002B) と
+        // RAM 上の同アドレス ($0025-$002B) は別物であることを tooltip で明示
+        const SPC_HDR_NOTE = {
+          0x0025:'SPC ファイルhdr $0025-26: PC (LE) ← ここは RAM DP 変数 (別物)',
+          0x0026:'SPC ファイルhdr $0026: PC high byte ← ここは RAM DP 変数 (別物)',
+          0x0027:'SPC ファイルhdr $0027: A ← ここは RAM DP 変数 (別物)',
+          0x0028:'SPC ファイルhdr $0028: X ← ここは RAM DP 変数 (別物)',
+          0x0029:'SPC ファイルhdr $0029: Y ← ここは RAM DP 変数 (別物)',
+          0x002A:'SPC ファイルhdr $002A: PSW ← ここは RAM DP 変数 (別物)',
+          0x002B:'SPC ファイルhdr $002B: SP ← ここは RAM DP 変数 (別物)',
+        };
+        s.title = SPC_HDR_NOTE[addr]
+          ? `$${h4(addr)}  ⚠ ${SPC_HDR_NOTE[addr]}`
+          : `$${h4(addr)}`;
+      }
+      hexEl.appendChild(s);
+      memCells[addr] = s;
+      asc += (v >= 0x20 && v <= 0x7E) ? String.fromCharCode(v) : '.';
+    }
+    row.appendChild(hexEl);
+    const ascEl = document.createElement('span');
+    ascEl.className = 'mem-ascii';
+    ascEl.textContent = asc;
+    row.appendChild(ascEl);
+    ascCells[a >> 4] = ascEl;
+    frag.appendChild(row);
+  }
+  dump.appendChild(frag);
+  prevMemPC = -1;
+  prevRam = new Uint8Array(cpu.ram);  // 初期スナップショット
+  refreshMemory();
+}
+
+function refreshMemory(){
+  if(!memCells) return;
+
+  // DSPDATA ($F3) は現在の dsp[dspAddr] を表示 (ram[$F3] は書き込み時に更新されない)
+  cpu.ram[0xF3] = cpu.dsp[cpu.dspAddr & 0x7F];
+
+  // 差分チェック: 変化したセルだけ textContent / className を更新
+  if(prevRam){
+    const changedRows = new Set();
+    for(let addr=0; addr<0x10000; addr++){
+      const v = cpu.ram[addr];
+      if(v !== prevRam[addr]){
+        const s = memCells[addr];
+        if(s){ s.textContent = HEX256[v]; s.className = 'mb ' + (v ? 'nz' : 'zz'); }
+        prevRam[addr] = v;
+        changedRows.add(addr >> 4);
+      }
+    }
+    // ASCII 列も更新
+    for(const row of changedRows){
+      const a = row << 4;
+      let asc = '';
+      for(let c=0;c<16;c++){ const v=cpu.ram[a+c]; asc+=(v>=0x20&&v<=0x7E)?String.fromCharCode(v):'.'; }
+      if(ascCells[row]) ascCells[row].textContent = asc;
+    }
+  }
+
+  // PC ハイライト
+  if(prevMemPC >= 0){
+    const v = cpu.ram[prevMemPC];
+    memCells[prevMemPC].className = 'mb ' + (v ? 'nz' : 'zz');
+  }
+  memCells[cpu.PC].className = 'mb pc';
+  prevMemPC = cpu.PC;
+}
+
+// ── assemble ──
+function doAssemble(){
+  const src = document.getElementById('code').value;
+  const ok  = asm.assemble(src);
+
+  cpu.ram.set(asm.rom);
+  cpu.PC  = asm.syms['main'] ?? 0x0200;
+  cpu.A   = 0; cpu.X = 0; cpu.Y = 0;
+  cpu.SP  = 0xCF; cpu.PSW = 0;
+  cpu.halted = false; cpu.cycles = 0;
+  cpu.portIn.fill(0); cpu.portOut.fill(0); cpu.dsp.fill(0); cpu.dspAddr=0;
+
+  if(ok){
+    assembled = true;
+    log(`アセンブル完了 — entry=$${h4(cpu.PC)}`, 'ok');
+    const labels = Object.entries(asm.syms).filter(([,v])=>v>=0x0200&&v<0xF000);
+    if(labels.length) log('ラベル: '+labels.map(([n,v])=>`${n}=$${h4(v)}`).join('  '), 'inf');
+    ['btnStep','btnRun','btnReset'].forEach(id=>document.getElementById(id).disabled=false);
+    ['btnNoteOn','btnNoteOff','btnFullAuto','btnInitHW','btnStage1Sim','btnStage1Fast'].forEach(id=>document.getElementById(id).disabled=false);
+    ['btnRunAck','btnClrPort'].forEach(id=>document.getElementById(id).disabled=true);
+    document.getElementById('protoTrace').innerHTML =
+      '<div class="pt tc">── アセンブル完了 ─────────────────────────────────────</div>' +
+      '<div class="pt tc">  Note ON / Note OFF ボタンでコマンドを送信してください</div>';
+    buildSourceView(document.getElementById('code').value);
+    showSourceView(true);
+    log('メモリダンプ構築中…', 'inf');
+    setTimeout(()=>{ initMemoryDump(); refreshUI(); }, 0);
+  } else {
+    assembled = false;
+    asm.errors.forEach(e=>log(`エラー 行${e.li+1}: ${e.msg}`, 'err'));
+    ['btnStep','btnRun','btnReset'].forEach(id=>document.getElementById(id).disabled=true);
+    refreshUI();
+  }
+}
+
+// ── step ──
+// ════════════════════════════════════════════════════════════
+//  STAGE 1 SIMULATOR  (memloader を $0006 に書いて実行)
+// ════════════════════════════════════════════════════════════
+// Spc700Loader.cpp の memloader バイト列そのまま (タイマーパッチ=$00)
+const ML = new Uint8Array([
+  0x8f,0x00,0xfa, 0x8f,0x00,0xfb, 0x8f,0x00,0xfc,   // Timer0/1/2=$00
+  0xe4,0xfd, 0xe4,0xfe, 0xe4,0xff,                   // タイマーカウンタークリア
+  0xcd,0x00, 0x8d,0x00,                               // MOV X,#0; MOV Y,#0
+  // LDSP_A (offset 19 = addr $0019):  エコー待ち → DSP書き込み
+  0xd8,0xf4, 0x3d, 0x3e,0xf4, 0xd0,0xfc,             // echo wait
+  0xcb,0xf2, 0xfa,0xf5,0xf3,0xfc,                    // DSPADDR=Y; DSPDATA=DIN1; Y++
+  0xcb,0xf2, 0xfa,0xf6,0xf3,0xfc,                    // DSPADDR=Y; DSPDATA=DIN2; Y++
+  0x30,0x08,                                          // BMI EXIT (Y≥$80)
+  0xcb,0xf2, 0xfa,0xf7,0xf3,0xfc,                    // DSPADDR=Y; DSPDATA=DIN3; Y++
+  0x2f,0xe3,                                          // BRA LDSP_A
+  // RAM ローダーへ (offset 48):
+  0xab,0x05, 0x8d,0x00,                               // INC dp+5 ($00→$01); MOV Y,#0
+  // LRAM_A (offset 52 = addr $003A):  エコー待ち → RAM書き込み
+  0xd8,0xf4, 0x3d, 0x3e,0xf4, 0xd0,0xfc,
+  0xe4,0xf5, 0xd7,0x04, 0x3a,0x04,                   // *ptr++=DIN1
+  0xe4,0xf6, 0xd7,0x04, 0x3a,0x04,                   // *ptr++=DIN2
+  0xe4,0xf7, 0xd7,0x04, 0x3a,0x04,                   // *ptr++=DIN3
+  0xd0,0xe5,                                          // BNE LRAM_A
+  // EXIT: bootcode へ JMP (最後2バイトをドライバー entry でパッチ)
+  0x8d,0x00, 0x5f,0x00,0x00
+]);
+const ML_ADDR      = 0x0006;  // memloader 配置アドレス
+// bootcode (79 bytes) — SNESAPU LocalTransmitSPC と同一
+// BOOT_OFFSET=31 以降の #imm はパッチで上書き
+const BC_BYTES = new Uint8Array([
+  0xd8,0xf4, 0x3d, 0x3e,0xf4, 0xd0,0xfc,        // 0-6:  LRAM_A エコー待ち
+  0xe4,0xf5, 0xd6,0x00,0x00, 0xfc,               // 7-12: RAM[Y]←DIN1; Y++
+  0xe4,0xf6, 0xd6,0x00,0x00, 0xfc,               // 13-18:RAM[Y]←DIN2; Y++
+  0xe4,0xf7, 0xd6,0x00,0x00, 0xfc,               // 19-24:RAM[Y]←DIN3; Y++
+  0xad,0xf0, 0xd0,0xe3,                           // 25-28:CMP Y,#$F0; BNE LRAM_A
+  0xd8,0xf4,                                      // 29-30:MOV $F4,X (完了エコー)
+  // BOOT_OFFSET = 31:
+  0x8f,0x00,0xf1,                                 // 31-33:MOV $F1,#SPC_CTRL
+  0x78,0x00,0xf4, 0xd0,0xfb,                      // 34-38:CMP $F4,#PORT0; BNE
+  0x78,0x00,0xf5, 0xd0,0xfb,                      // 39-43:CMP $F5,#PORT1; BNE
+  0x78,0x00,0xf6, 0xd0,0xfb,                      // 44-48:CMP $F6,#PORT2; BNE
+  0x78,0x00,0xf7, 0xd0,0xfb,                      // 49-53:CMP $F7,#PORT3; BNE
+  0x8f,0x6c,0xf2, 0x8f,0x00,0xf3,                // 54-59:MOV $F2,#$6C; MOV $F3,#FLG
+  0x8f,0x4c,0xf2, 0x8f,0x00,0xf3,                // 60-65:MOV $F2,#$4C; MOV $F3,#KON
+  0x8f,0x00,0xf2,                                 // 66-68:MOV $F2,#REGADD
+  0xcd,0x00, 0xbd,                                // 69-71:MOV X,#SP; MOV SP,X
+  0xe8,0x00,                                      // 72-73:MOV A,#A
+  0x8d,0x00,                                      // 74-75:MOV Y,#Y
+  0xcd,0x00,                                      // 76-77:MOV X,#X
+  0x7f                                             // 78:   RETI
+]);
+const BC_OFFSET = 31; // BOOT_OFFSET
+let s1BCAddr = -1;    // bootcode 配置アドレス (動的決定)
+let s1BCIdx  = 0x00;  // Stage2c: 次に送る RAM オフセット ($00-$EF)
+// [addr, mnemonic, comment]  ※ コメント省略時は ''
+const ML_DASM = [
+  [0x0006,'MOV $FA, #$00','タイマー0 停止'],
+  [0x0009,'MOV $FB, #$00','タイマー1 停止'],
+  [0x000C,'MOV $FC, #$00','タイマー2 停止'],
+  [0x000F,'MOV A, $FD','タイマー0カウンタ クリア'],
+  [0x0011,'MOV A, $FE','タイマー1カウンタ クリア'],
+  [0x0013,'MOV A, $FF','タイマー2カウンタ クリア'],
+  [0x0015,'MOV X, #$00','X=0  (エコーカウンタ初期化)'],
+  [0x0017,'MOV Y, #$00','Y=0  (DSPアドレスインデックス)'],
+  // LDSP_A: DSP echo loop
+  [0x0019,'MOV $F4, X','DOUT0←X  エコー送信開始  ← LDSP_A'],
+  [0x001B,'INC X','X++  (Host が返すべき DIN0 = X)'],
+  [0x001C,'CMP X, $F4','Host応答待ち  DIN0==X?  ← .wait'],
+  [0x001E,'BNE $001C','DIN0≠X → 待機継続'],
+  // data read
+  [0x0020,'MOV $F2, Y','DSPアドレスレジスタ ← Y'],
+  [0x0022,'MOV $F3, $F5','DSPデータ ← DIN1'],
+  [0x0025,'INC Y','Y++ (次DSPレジスタへ)'],
+  [0x0026,'MOV $F2, Y',''],
+  [0x0028,'MOV $F3, $F6','DSPデータ ← DIN2'],
+  [0x002B,'INC Y',''],
+  [0x002C,'BMI $0036','Y≥$80 → DSP全128本完了 → LRAM_Aへ'],
+  [0x002E,'MOV $F2, Y',''],
+  [0x0030,'MOV $F3, $F7','DSPデータ ← DIN3'],
+  [0x0033,'INC Y',''],
+  [0x0034,'BRA $0019','→ LDSP_A  (次の3本チャンク)'],
+  // after DSP done (BMI target)
+  [0x0036,'INC $05','RAMポインタhi $00→$01  ← DSP_DONE'],
+  [0x0038,'MOV Y, #$00','Y=0  ([dp]+Y オフセットリセット)'],
+  // LRAM_A: RAM echo loop
+  [0x003A,'MOV $F4, X','DOUT0←X  エコー送信開始  ← LRAM_A'],
+  [0x003C,'INC X','X++'],
+  [0x003D,'CMP X, $F4','Host応答待ち  DIN0==X?  ← .wait2'],
+  [0x003F,'BNE $003D','DIN0≠X → 待機継続'],
+  // store 3 bytes
+  [0x0041,'MOV A, $F5','A ← DIN1'],
+  [0x0043,'MOV [$04]+Y, A','RAM[ptr] ← DIN1'],
+  [0x0045,'INCW $04','ptr++ (16bit)'],
+  [0x0047,'MOV A, $F6','A ← DIN2'],
+  [0x0049,'MOV [$04]+Y, A','RAM[ptr] ← DIN2'],
+  [0x004B,'INCW $04','ptr++'],
+  [0x004D,'MOV A, $F7','A ← DIN3'],
+  [0x004F,'MOV [$04]+Y, A','RAM[ptr] ← DIN3'],
+  [0x0051,'INCW $04','ptr++ → ptr=$0000? Z=1 → exitへ'],
+  [0x0053,'BNE $003A','ptr≠0 → LRAM_A (ループ継続)'],
+  // EXIT
+  [0x0055,'MOV Y, #$00',''],
+  [0x0057,'JMP $0200','→ midi_driver.asm  main:  (パッチ済)'],
+];
+const ML_END = 0x0057 + 3; // $005A
+
+// bootcode の逆アセンブルを動的生成 (アドレスは配置後に確定)
+function buildBCDasm(ba) {
+  const t = (a,m,c='') => [a,m,c];
+  return [
+    t(ba+ 0,'MOV $F4, X',      'DOUT0←X  エコー送信  ← BOOT_LRAM_A'),
+    t(ba+ 2,'INC X',           ''),
+    t(ba+ 3,'CMP X, $F4',      'Host応答待ち  ← .wait'),
+    t(ba+ 5,'BNE $'+h4(ba),    ''),
+    t(ba+ 7,'MOV A, $F5',      'A ← DIN1'),
+    t(ba+ 9,'MOV $0000+Y, A',  'RAM[Y] ← DIN1'),
+    t(ba+12,'INC Y',           'Y++'),
+    t(ba+13,'MOV A, $F6',      'A ← DIN2'),
+    t(ba+15,'MOV $0000+Y, A',  'RAM[Y] ← DIN2'),
+    t(ba+18,'INC Y',           ''),
+    t(ba+19,'MOV A, $F7',      'A ← DIN3'),
+    t(ba+21,'MOV $0000+Y, A',  'RAM[Y] ← DIN3'),
+    t(ba+24,'INC Y',           ''),
+    t(ba+25,'CMP Y, #$F0',     'Y==$F0? ($00-$EF 全80チャンク完了)'),
+    t(ba+27,'BNE $'+h4(ba),    '→ BOOT_LRAM_A'),
+    t(ba+29,'MOV $F4, X',      '完了エコー  C++がポートを元値に書く'),
+    t(ba+31,'MOV $F1, #ctrl',  'SPC_CONTROL 復元  ← BOOT_OFFSET'),
+    t(ba+34,'CMP $F4, #p0',    'PORT0 元値待ち  C++: aputWrite(0, ram[$F4])'),
+    t(ba+37,'BNE $'+h4(ba+34), ''),
+    t(ba+39,'CMP $F5, #p1',    'PORT1 元値待ち'),
+    t(ba+42,'BNE $'+h4(ba+39), ''),
+    t(ba+44,'CMP $F6, #p2',    'PORT2 元値待ち'),
+    t(ba+47,'BNE $'+h4(ba+44), ''),
+    t(ba+49,'CMP $F7, #p3',    'PORT3 元値待ち'),
+    t(ba+52,'BNE $'+h4(ba+49), ''),
+    t(ba+54,'MOV $F2, #$6C',   'DSP FLG 復元'),
+    t(ba+57,'MOV $F3, #flg',   ''),
+    t(ba+60,'MOV $F2, #$4C',   'DSP KON 復元'),
+    t(ba+63,'MOV $F3, #kon',   ''),
+    t(ba+66,'MOV $F2, #radd',  'DSP REGADD 復元'),
+    t(ba+69,'MOV X, #sp',      'SP 復元'),
+    t(ba+71,'MOV SP, X',       ''),
+    t(ba+72,'MOV A, #a',       'A 復元'),
+    t(ba+74,'MOV Y, #y',       'Y 復元'),
+    t(ba+76,'MOV X, #x',       'X 復元'),
+    t(ba+78,'RETI',            '→ PSW/PC をスタックから復元 → main: へ'),
+  ];
+}
+
+function mlRow(scroll, addr, mn, cm) {
+  const row = document.createElement('div');
+  row.className = 'ml-row' + (pcBreakpoints.has(addr) ? ' ml-bp-set' : '');
+  row.id = 'ml_' + addr.toString(16).padStart(4,'0');
+
+  const bpDot = document.createElement('span');
+  bpDot.className = 'ml-bp';
+  bpDot.textContent = '●';
+  row.appendChild(bpDot);
+
+  const pcSpan = document.createElement('span');
+  pcSpan.className = 'ml-pc';
+  pcSpan.textContent = '$' + addr.toString(16).toUpperCase().padStart(4,'0');
+  row.appendChild(pcSpan);
+
+  const mnHL = mn
+    .replace(/\b(MOV|INC|INCW|CMP|BNE|BRA|BMI|JMP|RETI)\b/g, '<span class="kw">$1</span>')
+    .replace(/\b([XYAPS]|SP|PSW|YA)\b/g, '<span class="reg">$&</span>')
+    .replace(/(\$[0-9A-Fa-f]+|#\$[0-9A-Fa-f]+)/g, '<span class="num">$1</span>');
+  const mnSpan = document.createElement('span');
+  mnSpan.className = 'ml-mn';
+  mnSpan.innerHTML = mnHL;
+  row.appendChild(mnSpan);
+
+  if(cm){
+    const cmSpan = document.createElement('span');
+    cmSpan.className = 'ml-cm';
+    cmSpan.textContent = '; ' + cm;
+    row.appendChild(cmSpan);
+  }
+
+  row.addEventListener('click', () => {
+    if(pcBreakpoints.has(addr)){
+      pcBreakpoints.delete(addr);
+      row.classList.remove('ml-bp-set');
+    } else {
+      pcBreakpoints.add(addr);
+      row.classList.add('ml-bp-set');
+    }
+  });
+
+  scroll.appendChild(row);
+}
+
+function mlSep(scroll, text) {
+  const sep = document.createElement('div');
+  sep.style.cssText = 'padding:2px 6px;color:var(--teal);opacity:.6;font-size:10px;border-top:1px solid var(--border);margin-top:4px;';
+  sep.textContent = text;
+  scroll.appendChild(sep);
+}
+
+function buildMLPanel(){
+  const scroll = document.getElementById('mlScroll');
+  scroll.innerHTML = '';
+  ML_DASM.forEach(([addr, mn, cm], idx) => {
+    // $0057 JMP: パッチ後の実アドレスを表示
+    if(s1BCAddr >= 0 && idx === ML_DASM.length - 1){
+      mlRow(scroll, addr,
+        `JMP $${h4(s1BCAddr)}`,
+        `→ bootcode  (パッチ済: 元 $0200) → RETI 後に main: へ`);
+    } else {
+      mlRow(scroll, addr, mn, cm);
+    }
+  });
+  if(s1BCAddr >= 0){
+    mlSep(scroll, `bootcode ($${h4(s1BCAddr)}-$${h4(s1BCAddr+78)}) — Stage 2c: RAM $00-$EF + CPU復元 + RETI`);
+    buildBCDasm(s1BCAddr).forEach(([addr, mn, cm]) => mlRow(scroll, addr, mn, cm));
+  }
+}
+
+function highlightMLLine(){
+  const pc = cpu.PC;
+  const bcEnd = s1BCAddr >= 0 ? s1BCAddr + BC_BYTES.length : -1;
+  const inML = (pc >= ML_ADDR && pc < ML_END) || (s1BCAddr >= 0 && pc >= s1BCAddr && pc < bcEnd);
+  const mlView = document.getElementById('mlView');
+  const srcView = document.getElementById('srcView');
+  if(inML){
+    mlView.classList.add('active');
+    if(srcView.style.display !== 'none') srcView.style.display = 'none';
+    mlView.querySelectorAll('.ml-cur').forEach(el=>el.classList.remove('ml-cur'));
+    // search in both ML_DASM and BC_DASM
+    const bcDasm = s1BCAddr >= 0 ? buildBCDasm(s1BCAddr) : [];
+    const allRows = [...ML_DASM, ...bcDasm];
+    let bestAddr = -1;
+    for(const [a] of allRows){ if(a<=pc) bestAddr=a; }
+    if(bestAddr>=0){
+      const row = document.getElementById('ml_'+bestAddr.toString(16).padStart(4,'0'));
+      if(row){ row.classList.add('ml-cur'); row.scrollIntoView({block:'nearest'}); }
+    }
+  } else {
+    mlView.classList.remove('active');
+    if(document.getElementById('srcView').style.display==='none' && assembled)
+      document.getElementById('srcView').style.display='flex';
+  }
+}
+const LDSP_A_ADDR  = ML_ADDR + 19; // $0019
+const LRAM_A_ADDR  = ML_ADDR + 52; // $003A
+
+let s1Active  = false;
+let s1Counter = 1;     // 次に host が書く DIN0 (j=1 からスタート)
+let s1DSPIdx  = 0;     // 次に送る DSP バイトインデックス (0-127)
+let s1RAMIdx  = 0x0100; // 次に送る RAM アドレス
+let s1Phase   = 'dsp'; // 'dsp' | 'ram' | 'bc' | 'bc_wait' | 'done'
+let s1LastOut = 0xFF;  // 最後に検出した portOut[0]
+let s1UploadRAM = null; // アップロードするRAMスナップショット
+let s1ChunkLog  = 0;   // ログ間引き用
+
+function s1HostFeed(){
+  if(!s1Active || s1Phase==='done') return;
+  const curOut = cpu.portOut[0];
+  if(curOut === s1LastOut) return;
+  s1LastOut = curOut;
+
+  // bc_wait: 完了エコー ($FF8E  MOV $F4,X) を待つ。カウンター照合不要
+  if(s1Phase==='bc_wait'){
+    cpu.portIn[0]=s1UploadRAM.ram[0xF4]??0;
+    cpu.portIn[1]=s1UploadRAM.ram[0xF5]??0;
+    cpu.portIn[2]=s1UploadRAM.ram[0xF6]??0;
+    cpu.portIn[3]=s1UploadRAM.ram[0xF7]??0;
+    s1Phase='done'; s1Active=false;
+    ptLog('tc','  ── 完了エコー受信 → ポート元値を設定 ─────────────────────');
+    ptLog('tk','  ✓ Stage 2c 完了');
+    ptLog('ts','  bootcode: ポート確認ループ → CPU レジスター復元 → RETI');
+    ptLog('th',`  C++: aputWrite(0,${h2(cpu.portIn[0])}) ...(3) → bootcode CMP 通過`);
+    return;
+  }
+
+  // memloader が portOut[0]=K をエコー → host は K+1=s1Counter を確認して次データを送る
+  if(curOut !== ((s1Counter-1+256)&0xFF)) return;
+
+  const j = s1Counter;
+
+  if(s1Phase==='dsp'){
+    const d1 = s1DSPIdx < 128 ? (s1UploadRAM.dsp[s1DSPIdx++]??0) : 0;
+    const d2 = s1DSPIdx < 128 ? (s1UploadRAM.dsp[s1DSPIdx++]??0) : 0;
+    const d3 = (s1DSPIdx < 127)? (s1UploadRAM.dsp[s1DSPIdx++]??0) : 0;
+    cpu.portIn[1]=d1; cpu.portIn[2]=d2; cpu.portIn[3]=d3; cpu.portIn[0]=j;
+    ptLog('th',`  [Host→Ser] W1${h2(d1)} W2${h2(d2)} W3${h2(d3)} W0${h2(j)}  DSP[${j-1}..${j+1}]`);
+    if(s1DSPIdx>=128){
+      s1Phase='ram';
+      ptLog('tc','  ── DSP $00-$7F 完了 → LRAM_A (RAM $0100-) へ ──────────');
+    }
+  } else if(s1Phase==='ram'){
+    const r1=s1UploadRAM.ram[s1RAMIdx]??0;
+    const r2=s1UploadRAM.ram[s1RAMIdx+1]??0;
+    const r3=s1UploadRAM.ram[s1RAMIdx+2]??0;
+    cpu.portIn[1]=r1; cpu.portIn[2]=r2; cpu.portIn[3]=r3; cpu.portIn[0]=j;
+    s1ChunkLog++;
+    if(s1ChunkLog<=5 || (s1ChunkLog%256===0)){
+      ptLog('th',`  [Host→Ser] W1${h2(r1)} W2${h2(r2)} W3${h2(r3)} W0${h2(j)}  RAM[$${h4(s1RAMIdx)}]`);
+    } else if(s1ChunkLog===6){
+      ptLog('tc','  ... (残り ~21700 チャンク, 行間省略) ...');
+    }
+    s1RAMIdx+=3;
+    if(s1RAMIdx>=0x10000){
+      s1Phase='bc'; s1BCIdx=0x00;
+      ptLog('tc','  ── RAM $0100-$FFFF 完了 ──────────────────────────────');
+      ptLog('tk','  ✓ Stage 2b 転送完了');
+      ptLog('ts','  memloader EXIT: INCW $04 → ptr=$0000 → BNE 不成立');
+      ptLog('ts','  JMP $'+h4(s1BCAddr)+'  → bootcode へ');
+      ptLog('tc','  ── Stage 2c: bootcode で RAM $00-$EF (80チャンク) ──');
+    }
+  } else if(s1Phase==='bc'){
+    // Stage 2c: bootcode が RAM $00-$EF を受信
+    const r1=s1UploadRAM.ram[s1BCIdx]??0;
+    const r2=s1UploadRAM.ram[s1BCIdx+1]??0;
+    const r3=s1UploadRAM.ram[s1BCIdx+2]??0;
+    cpu.portIn[1]=r1; cpu.portIn[2]=r2; cpu.portIn[3]=r3; cpu.portIn[0]=j;
+    if(s1BCIdx<6 || s1BCIdx>=0xEC){
+      ptLog('th',`  [Host→Ser] W1${h2(r1)} W2${h2(r2)} W3${h2(r3)} W0${h2(j)}  RAM[$${h2(s1BCIdx)}]`);
+    } else if(s1BCIdx===6){
+      ptLog('tc','  ... (残り 77 チャンク) ...');
+    }
+    s1BCIdx+=3;
+    if(s1BCIdx>=0xF0){
+      // 80チャンク完了。portIn[0]=j のまま残す (echo wait ループが j を読んで抜けるため)。
+      // 完了エコー ($FF8E  MOV $F4,X) が portOut を変えたとき bc_wait が portIn を元値に書く。
+      s1Phase='bc_wait';
+      ptLog('tc','  ── RAM $00-$EF 80チャンク完了 → 完了エコー ($'+h4(s1BCAddr+29)+') 待ち ─');
+      ptLog('ts','  SPC700: CMP Y,#$F0 → 不成立なし → MOV $F4,X (完了エコー)');
+    }
+  }
+  s1Counter = (j+1)&0xFF; // 0〜255 完全サイクル
+}
+
+// Stage 1 完了後に main_loop 到達を検出してログに出す
+let s1ReachedMain = false;
+function s1WatchDriver(){
+  if(s1Phase !== 'done' || s1ReachedMain) return;
+  const mainLoopPC = asm.syms['main_loop'] ?? -1;
+  if(cpu.PC === mainLoopPC){
+    s1ReachedMain = true;
+    ptLog('ts', `  PC=$${h4(cpu.PC)}  main_loop 到達 — DOUT0=$${h2(cpu.portOut[0])} (READY_SIGNAL=$CC 待ち)`);
+    ptLog('tk', '  ✓ midi_driver.asm が起動し、コマンド待ち状態です');
+    ptLog('tc', '  → [Note ON] ボタンでコマンドを送信できます');
+  }
+}
+
+function startStage1Sim(){
+  if(!assembled){ log('先にアセンブルしてください','err'); return; }
+  stopRun();
+
+  // アップロードするデータをスナップショット
+  // DSP: dsp_init() が設定する初期値を入れる (実機では .spc ヘッダーから来る)
+  const dspInit = new Uint8Array(128);
+  dspInit[0x6C] = 0x20; // DSP_FLG: mute 解除
+  dspInit[0x5C] = 0xFF; // DSP_KOF: 全ボイス OFF
+  dspInit[0x4C] = 0x00; // DSP_KON
+  dspInit[0x0C] = 0x7F; // DSP_MVOLL
+  dspInit[0x1C] = 0x7F; // DSP_MVOLR
+  dspInit[0x5D] = 0x3C; // DSP_DIR: サンプルディレクトリ ページ $3C
+  s1UploadRAM = { ram: asm.rom.slice(), dsp: dspInit };
+
+  // CPU リセット (RAMは assembled ROM を維持)
+  cpu.ram.set(asm.rom);
+  cpu.A=0; cpu.X=0; cpu.Y=0; cpu.SP=0xCF; cpu.PSW=0;
+  cpu.halted=false; cpu.cycles=0;
+  cpu.portIn.fill(0); cpu.portOut.fill(0); cpu.dsp.fill(0); cpu.dspAddr=0;
+  cpu.portOut[0]=0xFF; // sentinel: まだ memloader が書いていない
+  prevMemPC=-1;
+
+  // memloader を $0006 に書き込む
+  for(let i=0; i<ML.length; i++) cpu.ram[ML_ADDR+i]=ML[i];
+
+  // bootcode 配置アドレスを探す ($FFBF から下向きに79連続ゼロを探す)
+  {
+    let count=0; s1BCAddr=-1;
+    for(let addr=0xFFBF; addr>=0x0100 && s1BCAddr<0; addr--){
+      count = (cpu.ram[addr]===0) ? count+1 : 0;
+      if(count===BC_BYTES.length) s1BCAddr=addr;
+    }
+    if(s1BCAddr<0){ log('bootcode 配置領域が見つかりません','err'); return; }
+  }
+
+  // bootcode を RAM に書き込み (レジスター値パッチ)
+  const bc = BC_BYTES.slice();
+  const spcSP  = 0xEF;                         // 仮 SP (RETI後)
+  const spcEntry = asm.syms['main']??0x0200;
+  bc[BC_OFFSET+0x01] = 0x00;                   // SPC_CONTROL
+  bc[BC_OFFSET+0x04] = cpu.ram[0xF4];          // PORT0 元値 (通常0)
+  bc[BC_OFFSET+0x09] = cpu.ram[0xF5];
+  bc[BC_OFFSET+0x0E] = cpu.ram[0xF6];
+  bc[BC_OFFSET+0x13] = cpu.ram[0xF7];
+  bc[BC_OFFSET+0x1B] = dspInit[0x6C];          // DSP FLG
+  bc[BC_OFFSET+0x21] = dspInit[0x4C];          // DSP KON
+  bc[BC_OFFSET+0x24] = 0x00;                   // DSP REGADD
+  bc[BC_OFFSET+0x27] = (spcSP-3)&0xFF;         // SP (RETI前: bootcode が MOV SP,X で設定)
+  bc[BC_OFFSET+0x2A] = 0x00;                   // A
+  bc[BC_OFFSET+0x2C] = 0x00;                   // Y
+  bc[BC_OFFSET+0x2E] = 0x00;                   // X
+  // bootcode と RETI スタックを s1UploadRAM.ram にも書き込む。
+  // LRAM_A は $0100-$FFFF を s1UploadRAM.ram から転送するため、
+  // ここに書かないと LRAM_A が bootcode 領域 ($FF71+) を 0 で上書きしてしまう。
+  // (実際の C++ は ram[] に bootcode を埋め込んでから Stage2b で送信する)
+  for(let i=0; i<bc.length; i++) s1UploadRAM.ram[s1BCAddr+i]=bc[i];
+  s1UploadRAM.ram[0x100+((spcSP-0)&0xFF)] = spcEntry>>8;   // PCH
+  s1UploadRAM.ram[0x100+((spcSP-1)&0xFF)] = spcEntry&0xFF; // PCL
+  s1UploadRAM.ram[0x100+((spcSP-2)&0xFF)] = 0x00;          // PSW
+
+  // cpu.ram にも同じ値を書く (シム開始直後の表示用。LRAM_A が後で上書きするが同値)
+  for(let i=0; i<bc.length; i++) cpu.ram[s1BCAddr+i]=bc[i];
+
+  // RETI 用スタックを cpu.ram にも設定 (同上: LRAM_A が同値で上書きするので問題なし)
+  cpu.ram[0x100+((spcSP-0)&0xFF)] = spcEntry>>8;   // PCH (最後に pop)
+  cpu.ram[0x100+((spcSP-1)&0xFF)] = spcEntry&0xFF; // PCL
+  cpu.ram[0x100+((spcSP-2)&0xFF)] = 0x00;          // PSW (最初に pop)
+
+  // memloader JMP を bootcode に向ける
+  cpu.ram[ML_ADDR+ML.length-2] = s1BCAddr & 0xFF;
+  cpu.ram[ML_ADDR+ML.length-1] = s1BCAddr >> 8;
+
+  // 書き込みポインター dp+4:5 = $0000 (INC dp+5 後 → $0100)
+  cpu.ram[0x04]=0x00; cpu.ram[0x05]=0x00;
+  cpu.PC = ML_ADDR;
+
+  // ホスト状態初期化
+  s1Active=true; s1Counter=1; s1DSPIdx=0; s1RAMIdx=0x0100;
+  s1BCIdx=0x00;
+  s1Phase='dsp'; s1LastOut=0xFF; s1ChunkLog=0; s1ReachedMain=false;
+
+  document.getElementById('protoTrace').innerHTML='';
+  ptSep('Stage 1 + 2 シミュレーション開始');
+  ptLog('tc','─── IPL ROM フェーズ (省略) ─────────────────────────────────');
+  ptLog('th','   C++: $CC ハンドシェイク → memloader 84byte を $0006 へ転送');
+  ptLog('ts','   SPC700: PC = $'+h4(ML_ADDR)+' (memloader 実行開始)');
+  ptLog('tc','─── memloader ステップ実行 ──────────────────────────────────');
+  ptLog('th','   ← 左ペインに memloader asm が表示されます');
+  ptLog('tc','');
+  ptLog('tc','  ▶ [F10] ステップ実行 — エコー検出時は Host応答を自動注入');
+  ptLog('tc','  ▶ [F9]  実行 — Stage1+2 を一括完了して $0200 で停止');
+  ptLog('tc','');
+  ptLog('tc','  ポイント:');
+  ptLog('tc','  $0019 LDSP_A         : DSP 128レジスタを 3本/チャンクで受信 (43チャンク)');
+  ptLog('tc','  $003A LRAM_A         : RAM $0100-$FFFF を 3byte/チャンクで受信 (21760チャンク)');
+  ptLog('tc','  $'+h4(s1BCAddr)+' JMP bootcode  : bootcode で RAM $00-$EF を受信 (80チャンク)');
+  ptLog('tc','  $'+h4(s1BCAddr+78)+' RETI          : PSW/PC をスタックから復元 → main: へ');
+
+  // ML ビューを構築して表示
+  buildMLPanel();
+  refreshUI();
+}
+
+function stage1FastComplete(){
+  if(!assembled){ log('先にアセンブルしてください','err'); return; }
+  // Stage1 が未開始なら自動セットアップ
+  if(!s1Active && s1Phase==='dsp' && s1Counter===1 && s1DSPIdx===0){
+    // s1Active=true になっていない = startStage1Sim未実行
+    log('先に「Stage1+2 シム ▶」を押してください','err');
+    return;
+  }
+  if(s1Phase==='done' && !s1Active){
+    log('Stage1 は既に完了しています','inf'); return;
+  }
+  stopRun();
+  const t0 = performance.now();
+  let guard = 0;
+  let hitBP = false;
+
+  while (s1Active && !cpu.halted && guard < 700000) {
+    // BP チェックは先頭で (1ステップ目はスキップして現在位置では止まらない)
+    if(guard > 0 && pcBreakpoints.has(cpu.PC)){
+      hitBP = true; break;
+    }
+    cpu.step();
+    s1HostFeed();
+    guard++;
+  }
+
+  if(!hitBP){
+    // bootcode の残り命令実行 (ポート確認ループ → レジスタ復元 → RETI → main:)
+    for (let i = 0; i < 300 && !cpu.halted; i++) {
+      if(pcBreakpoints.has(cpu.PC)){ hitBP = true; break; }
+      cpu.step();
+      s1WatchDriver();
+    }
+  }
+
+  const elapsed = (performance.now() - t0).toFixed(0);
+  if(hitBP){
+    ptSep(`⏸ BP ヒット @ $${h4(cpu.PC)} (${guard} ステップ / ${elapsed}ms)`);
+    ptLog('tk', `  ✓ ブレークポイント到達: $${h4(cpu.PC)}`);
+    ptLog('ts', '  → [F10] でステップ実行  [F9] で連続実行');
+    log(`BP @ $${h4(cpu.PC)} — ステップ実行可`, 'inf');
+  } else {
+    ptSep(`Stage 1+2 高速完了 (${guard} ステップ / ${elapsed}ms)`);
+    ptLog('tk', '  ✓ DSP 128本 + RAM $0100-$FFFF + RAM $00-$EF 転送完了');
+    ptLog('ts', `  PC=$${h4(cpu.PC)}  midi_driver.asm 実行開始位置`);
+    ptLog('tc', '  → [F10] でステップ実行  [F9] で連続実行');
+  }
+  refreshUI();
+}
+
+function doStep(){
+  if(!assembled||running) return;
+  cpu.step();
+  s1HostFeed();
+  s1WatchDriver();
+  if(cpu.halted) log(cpu.haltMsg,'err');
+  refreshUI();
+}
+
+// ── run ──
+function doRun(){
+  if(!assembled||running) return;
+  running=true;
+  document.getElementById('btnRun').disabled =true;
+  document.getElementById('btnStop').disabled=false;
+  document.getElementById('btnStep').disabled=true;
+
+  function tick(){
+    if(!running) return;
+    // Stage1 アクティブ中は高速実行 (21760チャンク×14ステップ≒30万ステップ必要)
+    const steps = s1Active ? Math.max(stepsPerFrame, 8000) : stepsPerFrame;
+    for(let i=0;i<steps;i++){
+      if(cpu.halted){ stopRun(); return; }
+      cpu.step();
+      s1HostFeed();
+      s1WatchDriver();
+      if(i > 0){
+        const li = asm.lineMap[cpu.PC];
+        if(li !== undefined && breakpoints.has(li)){
+          stopRun();
+          log(`BP @ 行${li+1}  $${h4(cpu.PC)}`,'inf');
+          return;
+        }
+        if(pcBreakpoints.has(cpu.PC)){
+          stopRun();
+          log(`BP @ $${h4(cpu.PC)}`,'inf');
+          return;
+        }
+      }
+    }
+    refreshUI();
+    raf = requestAnimationFrame(tick);
+  }
+  raf = requestAnimationFrame(tick);
+}
+
+function stopRun(){
+  running=false;
+  if(raf){ cancelAnimationFrame(raf); raf=null; }
+  document.getElementById('btnRun').disabled =false;
+  document.getElementById('btnStop').disabled=true;
+  document.getElementById('btnStep').disabled=false;
+  refreshUI();
+}
+
+// ── reset ──
+function doReset(){
+  stopRun();
+  cpu.ram.set(asm.rom);
+  cpu.PC=asm.syms['main']??0x0200;
+  cpu.A=0;cpu.X=0;cpu.Y=0;cpu.SP=0xCF;cpu.PSW=0;
+  cpu.halted=false;cpu.cycles=0;
+  cpu.portIn.fill(0);cpu.portOut.fill(0);cpu.dsp.fill(0);cpu.dspAddr=0;
+  prevMemPC = -1;
+  log('リセット','inf');
+  refreshUI();
+}
+
+// ── line numbers ──
+function syncLineNums(){
+  const ta=document.getElementById('code');
+  const n=ta.value.split('\n').length;
+  document.getElementById('lineNums').textContent=Array.from({length:n},(_,i)=>i+1).join('\n');
+}
+
+// ════════════════════════════════════════════════════════════
+//  INIT
+// ════════════════════════════════════════════════════════════
+buildPortTable();
+buildDSPGrid();
+
+document.getElementById('code').value = DEFAULT_CODE;
+syncLineNums();
+
+// ── ファイル読み込み ──
+document.getElementById('fileInput').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    document.getElementById('code').value = ev.target.result;
+    document.getElementById('fileName').textContent = file.name;
+    syncLineNums();
+    // ロード後に自動アセンブル
+    doAssemble();
+    log(`${file.name} を読み込みました (${ev.target.result.split('\n').length} 行)`, 'ok');
+  };
+  reader.readAsText(file);
+  e.target.value = ''; // 同じファイルを再ロードできるようリセット
+});
+
+const ta = document.getElementById('code');
+ta.addEventListener('input', syncLineNums);
+ta.addEventListener('scroll', ()=>{ document.getElementById('lineNums').scrollTop=ta.scrollTop; });
+
+document.getElementById('btnEditToggle').addEventListener('click', ()=>{
+  const srcVisible = document.getElementById('srcView').style.display !== 'none';
+  if(srcVisible){
+    showSourceView(false); // 編集モードへ
+  } else {
+    if(assembled){
+      buildSourceView(document.getElementById('code').value);
+      showSourceView(true); // ソースビューへ
+    }
+  }
+});
+
+// ── protocol trace ──
+['pNote','pVel','pVoice','pSrcn'].forEach(id =>
+  document.getElementById(id).addEventListener('input', updateProtoPreview)
+);
+updateProtoPreview();
+
+document.getElementById('btnInitHW').addEventListener('click', doInitHW);
+document.getElementById('btnStage1Sim').addEventListener('click', startStage1Sim);
+document.getElementById('btnStage1Fast').addEventListener('click', stage1FastComplete);
+document.getElementById('btnNoteOn').addEventListener('click',  ()=>sendMidiCommand(0x01));
+document.getElementById('btnNoteOff').addEventListener('click', ()=>sendMidiCommand(0x02));
+document.getElementById('btnRunAck').addEventListener('click',  runToAck);
+document.getElementById('btnClrPort').addEventListener('click', clearPort0);
+document.getElementById('btnFullAuto').addEventListener('click',()=>{
+  const isOn = confirm('Note ON を全自動実行しますか？\nキャンセルで Note OFF');
+  fullAutoNote(isOn);
+});
+document.getElementById('btnProtoClear').addEventListener('click', ()=>{
+  document.getElementById('protoTrace').innerHTML = '';
+});
+
+document.getElementById('btnAsm').addEventListener('click', doAssemble);
+document.getElementById('btnStep').addEventListener('click', doStep);
+document.getElementById('btnRun').addEventListener('click', doRun);
+document.getElementById('btnStop').addEventListener('click', stopRun);
+document.getElementById('btnReset').addEventListener('click', doReset);
+
+document.getElementById('spdRange').addEventListener('input', e=>{
+  stepsPerFrame = parseInt(e.target.value);
+  document.getElementById('spdLabel').textContent = stepsPerFrame >= 5000 ? 'Max' : `${stepsPerFrame} steps/f`;
+});
+
+document.getElementById('btnGo').addEventListener('click', ()=>{
+  const v = parseInt(document.getElementById('memIn').value, 16);
+  if(!isNaN(v) && memCells) memCells[v & 0xFFFF].scrollIntoView({block:'center'});
+});
+document.getElementById('btnGoPC').addEventListener('click', ()=>{
+  if(memCells) memCells[cpu.PC].scrollIntoView({block:'center'});
+  document.getElementById('memIn').value = h4(cpu.PC);
+});
+document.getElementById('memIn').addEventListener('keydown', e=>{
+  if(e.key==='Enter') document.getElementById('btnGo').click();
+});
+
+document.addEventListener('keydown', e=>{
+  if(e.key==='F5' ){e.preventDefault();doAssemble();}
+  if(e.key==='F10'){e.preventDefault();doStep();}
+  if(e.key==='F9' ){e.preventDefault();running?stopRun():doRun();}
+});
+
+refreshUI();
+</script>
+</body>
+</html>
