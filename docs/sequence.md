@@ -1,6 +1,7 @@
-# SPCPlay シーケンス図
-
 ```mermaid
+---
+title: SPCPlay シーケンス図
+---
 sequenceDiagram
     autonumber
 
@@ -12,10 +13,11 @@ sequenceDiagram
     participant Loader as SPCLoader /<br/>SnesApuLoader
     participant VM as VoiceManager
     participant Serial as SerialPort
-    participant HW as SHVC-SOUND<br/>(SNES実機)
+    participant Arduino as snesapu_arduino<br/>(Arduino)
+    participant HW as SHVC-SOUND<br/>(midi_driver.asm)
 
     %% ── 起動 ──────────────────────────────────────
-    rect rgb(40, 60, 80)
+    rect rgb(200, 220, 240)
         Note over DAW,HW: 起動 / プラグインロード
         DAW->>Proc: createPluginFilter()
         Proc->>Proc: addParameter(srcn, adsr1, adsr2)
@@ -27,14 +29,14 @@ sequenceDiagram
     end
 
     %% ── シリアル接続 ──────────────────────────────
-    rect rgb(50, 70, 50)
+    rect rgb(200, 235, 200)
         Note over Editor,HW: ユーザー操作: COM Port 接続
         Editor->>Proc: connectSerial("COMx")
         Proc->>Serial: serial.open("COMx")
     end
 
     %% ── SPC 初期化 ────────────────────────────────
-    rect rgb(70, 50, 50)
+    rect rgb(245, 205, 205)
         Note over Editor,HW: ユーザー操作: Init HW ボタン
         Editor->>Proc: startInit(driverSpcPath, gameSpcPath)
         Proc->>Worker: midiWorker.stop()
@@ -46,8 +48,10 @@ sequenceDiagram
         Loader->>Loader: SnesApuLoader::upload(...) [Win32]
         loop SPC データ転送 (数十秒)
             Loader->>Serial: aputWrite / aputRead
-            Serial->>HW: シリアル通信
-            HW-->>Serial: ACK
+            Serial->>Arduino: W/R コマンド (USB)
+            Arduino->>HW: データバス書き込み/読み込み
+            HW-->>Arduino: ACK
+            Arduino-->>Serial: 応答
             Loader->>Proc: onProgress(0.0→1.0)
         end
         Loader->>Proc: initStatus = "Ready"
@@ -56,7 +60,7 @@ sequenceDiagram
     end
 
     %% ── UI タイマーポーリング ─────────────────────
-    rect rgb(40, 40, 70)
+    rect rgb(210, 210, 240)
         Note over Editor,Proc: 500ms ごとの UI 更新
         loop Timer 500ms
             Editor->>Proc: isSerialConnected()
@@ -70,7 +74,7 @@ sequenceDiagram
     end
 
     %% ── MIDI (DAW ルート) ─────────────────────────
-    rect rgb(60, 50, 80)
+    rect rgb(225, 215, 245)
         Note over DAW,HW: MIDI 演奏 (DAW ルート)
         DAW->>Proc: processBlock(buffer, midiMessages)
         Proc->>VM: setParams(srcn, adsr1, adsr2)
@@ -80,43 +84,48 @@ sequenceDiagram
         Worker->>VM: sendNoteOn(note, vel)
         VM->>VM: allocVoice(note)
         VM->>Serial: aputWrite PORT3,2,1,0
-        Serial->>HW: CMD_NOTE_ON
-        HW-->>Serial: ACK (0xCC)
+        Serial->>Arduino: W コマンド (USB)
+        Arduino->>HW: データバス書き込み
+        HW-->>Arduino: ACK ($CC)
+        Arduino-->>Serial: R レスポンス
         Serial-->>VM: waitAck 完了
     end
 
     %% ── MIDI (直接デバイス ルート) ────────────────
-    rect rgb(80, 55, 40)
+    rect rgb(250, 220, 200)
         Note over MidiDev,HW: MIDI 演奏 (スタンドアロン / 直接デバイス)
         MidiDev->>Proc: handleIncomingMidiMessage(msg)
         Proc->>VM: setParams(srcn, adsr1, adsr2)
         Proc->>Worker: midiWorker.post(msg)
         Worker->>VM: sendNoteOn / sendNoteOff
         VM->>Serial: aputWrite
-        Serial->>HW: コマンド送信
+        Serial->>Arduino: W コマンド (USB)
+        Arduino->>HW: データバス書き込み
     end
 
     %% ── NoteOff ──────────────────────────────────
-    rect rgb(60, 60, 40)
+    rect rgb(245, 245, 205)
         Note over Worker,HW: NoteOff
         Worker->>VM: sendNoteOff(note)
         VM->>VM: findVoice(note)
         VM->>Serial: aputWrite PORT3,1,0 (CMD_NOTE_OFF)
-        Serial->>HW: CMD_NOTE_OFF
+        Serial->>Arduino: W コマンド (USB)
+        Arduino->>HW: CMD_NOTE_OFF
         Note over VM,HW: 20ms 待機後 PORT0=0x00 送信
         VM->>Serial: aputWrite 0, 0x00
         VM->>VM: releaseVoice(v)
     end
 
     %% ── LFO (ビブラート) ─────────────────────────
-    rect rgb(40, 70, 60)
+    rect rgb(205, 240, 225)
         Note over Worker,HW: LFO / ピッチベンド (20ms ごと)
         loop MidiWorker 20ms タイムアウト
             Worker->>VM: tickLfo()
             alt curMod > 0 (ビブラート有効)
                 VM->>VM: computePitch(note) [sin波]
                 VM->>Serial: aputWrite CMD_SET_PITCH
-                Serial->>HW: PITCH レジスタ更新
+                Serial->>Arduino: W コマンド (USB)
+                Arduino->>HW: PITCH レジスタ更新
             end
         end
     end
@@ -129,7 +138,7 @@ sequenceDiagram
 | **起動** | DAW がプラグインをロード | `createPluginFilter` → `VoiceManager` + `MidiWorker` 生成 |
 | **SPC初期化** | "Init HW" ボタン | バックグラウンドスレッドでSPCデータをシリアル転送、数十秒かかる |
 | **UI更新** | 500ms タイマー | `popLogs` / `getInitProgress` でポーリング、Processorへの直接参照 |
-| **MIDI (DAW)** | `processBlock` | DAWのMIDIバッファ → `MidiWorker` キュー → `VoiceManager` → SerialPort |
+| **MIDI (DAW)** | `processBlock` | DAWのMIDIバッファ → `MidiWorker` キュー → `VoiceManager` → SerialPort → Arduino → SHVC-SOUND |
 | **MIDI (直接)** | MIDIデバイスコールバック | `handleIncomingMidiMessage` → 同じキュー経路 |
 | **LFO** | MidiWorker の 20ms タイムアウト | `tickLfo` → sinカーブ計算 → 全発音ボイスのPITCHレジスタを更新 |
 
